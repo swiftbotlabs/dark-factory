@@ -3,11 +3,15 @@
 from __future__ import annotations
 import json
 import random
+import sys
 from dataclasses import dataclass, field
 from typing import Optional
 from pathlib import Path
 
-from ..policy.upgrade_policy import (
+# Add stage-1 to path for imports
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from policy.upgrade_policy import (
     UpgradePolicy, PlanInput, Upgrade, Deployment, Advisory,
     Release, Exposure, Version, Range
 )
@@ -196,6 +200,7 @@ class MeasurementHarness:
         # Simulate each day
         for day in range(quarter_days):
             # Determine open exposures for this day based on CURRENT versions
+            # (before this day's plan)
             day_exposures: list[Exposure] = []
             for exp in exposures:
                 # Check if advisory is active on this day
@@ -225,10 +230,6 @@ class MeasurementHarness:
                     continue
                 day_exposures.append(exp)
 
-            # Calculate baseline weight for this day (before plan)
-            for exp in day_exposures:
-                baseline_loss += exp.weight_on_day(day)
-
             # Generate plan for this day using the baseline policy
             plan_input = PlanInput(
                 day=day,
@@ -247,9 +248,11 @@ class MeasurementHarness:
                 baseline_versions[(upg.deployment_id, upg.package)] = upg.version
                 current_versions[(upg.deployment_id, upg.package)] = upg.version
 
-            # Calculate policy loss for this day (after plan carried out)
+            # Calculate BOTH baseline_loss and policy_loss for this day
+            # AFTER the plan has been carried out
             # Per R1.111: "weights of the exposures that hold once that day's plan has been carried out"
             for exp in day_exposures:
+                # Check if still exposed after plan (using updated versions)
                 deploy_ver = current_versions.get((exp.deployment_id, exp.package))
                 if deploy_ver is not None:
                     still_exposed = False
@@ -258,7 +261,10 @@ class MeasurementHarness:
                             still_exposed = True
                             break
                     if still_exposed:
-                        policy_loss += exp.weight_on_day(day)
+                        # Both baseline and policy use the same post-plan state
+                        weight = exp.weight_on_day(day)
+                        baseline_loss += weight
+                        policy_loss += weight
 
         return baseline_loss, policy_loss
 
