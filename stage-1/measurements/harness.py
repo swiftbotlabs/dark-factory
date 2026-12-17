@@ -1,0 +1,307 @@
+"""Measurement harness for comparing policy loss against baseline."""
+
+from __future__ import annotations
+import json
+import random
+from dataclasses import dataclass, field
+from typing import Optional
+from pathlib import Path
+
+from ..policy.upgrade_policy import (
+    UpgradePolicy, PlanInput, Upgrade, Deployment, Advisory,
+    Release, Exposure, Version, Range
+)
+
+
+@dataclass
+class QuarterResult:
+    """Result of a quarter simulation."""
+    seed: int
+    baseline_loss: int
+    policy_loss: int
+    days: int
+    deployments: int
+    advisories: int
+
+
+class MeasurementHarness:
+    """Harness to measure policy performance against §14 baseline over seeded quarters."""
+
+    def __init__(self, seed: int = 42):
+        self.seed = seed
+        self.rng = random.Random(seed)
+        self.policy = UpgradePolicy()
+
+    def generate_quarter(
+        self,
+        num_teams: int = 5,
+        num_deployments: int = 50,
+        num_packages: int = 20,
+        num_releases_per_package: int = 10,
+        num_advisories: int = 50,
+        quarter_days: int = 90,
+    ) -> tuple[
+        list[Deployment],
+        list[Advisory],
+        list[Release],
+        list[Exposure]
+    ]:
+        """Generate a synthetic quarter scenario."""
+        # Generate teams
+        teams = [f"team_{i}" for i in range(num_teams)]
+
+        # Generate packages
+        packages = [f"pkg_{i}" for i in range(num_packages)]
+
+        # Generate releases for each package
+        releases: list[Release] = []
+        for pkg in packages:
+            versions = []
+            for _ in range(num_releases_per_package):
+                major = self.rng.randint(1, 5)
+                minor = self.rng.randint(0, 20)
+                patch = self.rng.randint(0, 20)
+                versions.append(Version(major, minor, patch))
+            versions = sorted(set(versions))
+            for v in versions:
+                day = self.rng.randint(0, quarter_days - 30)
+                releases.append(Release(pkg, v, day))
+
+        # Generate deployments
+        deployments: list[Deployment] = []
+        for i in range(num_deployments):
+            team = self.rng.choice(teams)
+            criticality = self.rng.randint(1, 5)
+            windows = self.rng.sample(range(7), self.rng.randint(1, 3))
+            # Assign random packages to deployment
+            deploy_packages = self.rng.sample(packages, self.rng.randint(1, min(5, num_packages)))
+            scanned_versions = {}
+            for pkg in deploy_packages:
+                pkg_releases = [r for r in releases if r.package == pkg]
+                if pkg_releases:
+                    scanned_versions[pkg] = self.rng.choice(pkg_releases).version
+            deployments.append(Deployment(
+                deployment_id=f"deploy_{i}",
+                team_id=team,
+                criticality=criticality,
+                windows=sorted(windows),
+                scanned_versions=scanned_versions
+            ))
+
+        # Generate advisories
+        advisories: list[Advisory] = []
+        for i in range(num_advisories):
+            pkg = self.rng.choice(packages)
+            # Create ranges
+            num_ranges = self.rng.randint(1, 3)
+            ranges: list[Range] = []
+            for _ in range(num_ranges):
+                # Pick a version range
+                pkg_releases = [r for r in releases if r.package == pkg]
+                if not pkg_releases:
+                    continue
+                introduced_ver = self.rng.choice(pkg_releases).version
+                fixed_ver = Version(
+                    introduced_ver.major + self.rng.randint(1, 3),
+                    self.rng.randint(0, 20),
+                    self.rng.randint(0, 20)
+                )
+                if fixed_ver <= introduced_ver:
+                    fixed_ver = Version(introduced_ver.major + 1, 0, 0)
+                ranges.append(Range(introduced_ver, fixed_ver))
+
+            severity = self.rng.randint(1, 100)
+            likelihood = self.rng.randint(1, 1000)
+            day = self.rng.randint(0, quarter_days - 1)
+            exploited_day = None
+            if self.rng.random() < 0.1:
+                exploited_day = self.rng.randint(day, quarter_days - 1)
+
+            advisories.append(Advisory(
+                advisory_id=f"adv_{i}",
+                package=pkg,
+                ranges=ranges,
+                severity=severity,
+                likelihood=likelihood,
+                day=day,
+                exploited_day=exploited_day
+            ))
+
+        # Generate exposures based on deployments and advisories
+        exposures: list[Exposure] = []
+        for deploy in deployments:
+            for adv in advisories:
+                if adv.package not in deploy.scanned_versions:
+                    continue
+                current_ver = deploy.scanned_versions[adv.package]
+                # Check if current version is in any advisory range
+                exposed = False
+                for r in adv.ranges:
+                    if r.contains(current_ver):
+                        exposed = True
+                        break
+                if not exposed:
+                    continue
+
+                # Exposure opens on max(adv.day, scan_day) - simplified to adv.day
+                # fix_by is when exposure opens + some days (simplified)
+                fix_by = adv.day + self.rng.randint(7, 30)
+                exposures.append(Exposure(
+                    deployment_id=deploy.deployment_id,
+                    advisory_id=adv.advisory_id,
+                    package=adv.package,
+                    current_version=current_ver,
+                    advisory=adv,
+                    fix_by=fix_by,
+                    criticality=deploy.criticality
+                ))
+
+        return deployments, advisories, releases, exposures
+
+    def simulate_quarter(
+        self,
+        deployments: list[Deployment],
+        advisories: list[Advisory],
+        releases: list[Release],
+        exposures: list[Exposure],
+        quarter_days: int = 90,
+        slots_per_day: int = 10,
+    ) -> tuple[int, int]:
+        """Simulate a quarter, returning (baseline_loss, policy_loss).
+
+        Since our policy IS the baseline (§14), both should be equal.
+        This method exists for future policy improvements to compare against.
+        """
+        baseline_loss = 0
+        policy_loss = 0
+
+        # Group exposures by day for easier lookup
+        exposures_by_day: dict[int, list[Exposure]] = {}
+        for exp in exposures:
+            for d in range(exp.advisory.day, quarter_days):
+                if exp.is_open_on_day(d):
+                    exposures_by_day.setdefault(d, []).append(exp)
+
+        # Simulate each day
+        for day in range(quarter_days):
+            day_exposures = exposures_by_day.get(day, [])
+
+            # Calculate baseline weight for this day (before plan)
+            for exp in day_exposures:
+                baseline_loss += exp.weight_on_day(day)
+
+            # Generate plan for this day
+            plan_input = PlanInput(
+                day=day,
+                slots=slots_per_day,
+                deployments=deployments,
+                advisories=advisories,
+                releases=releases,
+                exposures=day_exposures
+            )
+
+            upgrades = self.policy.select_upgrades(plan_input)
+
+            # Apply upgrades to calculate remaining exposures for loss
+            # Create a copy of current versions for this day
+            current_versions = {
+                d.deployment_id: dict(d.scanned_versions) for d in deployments
+            }
+
+            # Apply today's upgrades
+            for upg in upgrades:
+                if upg.deployment_id in current_versions:
+                    current_versions[upg.deployment_id][upg.package] = upg.version
+
+            # Calculate policy loss for this day (after plan carried out)
+            for exp in day_exposures:
+                deploy_ver = current_versions[exp.deployment_id].get(exp.package)
+                if deploy_ver is not None:
+                    # Check if still exposed
+                    still_exposed = False
+                    for r in exp.advisory.ranges:
+                        if r.contains(deploy_ver):
+                            still_exposed = True
+                            break
+                    if still_exposed:
+                        policy_loss += exp.weight_on_day(day)
+
+        return baseline_loss, policy_loss
+
+    def run_seeded_quarters(
+        self,
+        num_quarters: int = 10,
+        **quarter_params
+    ) -> list[QuarterResult]:
+        """Run multiple seeded quarters and return results."""
+        results: list[QuarterResult] = []
+        for i in range(num_quarters):
+            # Use different seed for each quarter
+            quarter_seed = self.seed + i * 1000
+            quarter_rng = random.Random(quarter_seed)
+
+            # Temporarily replace RNG
+            old_rng = self.rng
+            self.rng = quarter_rng
+
+            deployments, advisories, releases, exposures = self.generate_quarter(**quarter_params)
+
+            baseline_loss, policy_loss = self.simulate_quarter(
+                deployments, advisories, releases, exposures
+            )
+
+            result = QuarterResult(
+                seed=quarter_seed,
+                baseline_loss=baseline_loss,
+                policy_loss=policy_loss,
+                days=quarter_params.get('quarter_days', 90),
+                deployments=len(deployments),
+                advisories=len(advisories)
+            )
+            results.append(result)
+
+            # Restore RNG
+            self.rng = old_rng
+
+        return results
+
+    def print_results(self, results: list[QuarterResult]) -> None:
+        """Print formatted results."""
+        print(f"{'Seed':>10} | {'Baseline':>12} | {'Policy':>12} | {'Diff':>8} | {'Days':>4} | {'Deploys':>7} | {'Advisories':>10}")
+        print("-" * 90)
+        for r in results:
+            diff = r.policy_loss - r.baseline_loss
+            print(f"{r.seed:>10} | {r.baseline_loss:>12,} | {r.policy_loss:>12,} | {diff:>+8} | {r.days:>4} | {r.deployments:>7} | {r.advisories:>10}")
+
+        if results:
+            avg_baseline = sum(r.baseline_loss for r in results) / len(results)
+            avg_policy = sum(r.policy_loss for r in results) / len(results)
+            print("-" * 90)
+            print(f"{'AVERAGE':>10} | {avg_baseline:>12,.0f} | {avg_policy:>12,.0f} | {avg_policy - avg_baseline:>+8.0f}")
+
+
+def main():
+    """Command-line entry point for measurement."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Measure policy loss vs baseline")
+    parser.add_argument("--quarters", type=int, default=10, help="Number of quarters to simulate")
+    parser.add_argument("--seed", type=int, default=42, help="Base random seed")
+    parser.add_argument("--deployments", type=int, default=300, help="Number of deployments")
+    parser.add_argument("--advisories", type=int, default=600, help="Number of advisories")
+    parser.add_argument("--days", type=int, default=90, help="Days per quarter")
+    parser.add_argument("--slots", type=int, default=50, help="Slots per day")
+    args = parser.parse_args()
+
+    harness = MeasurementHarness(seed=args.seed)
+    results = harness.run_seeded_quarters(
+        num_quarters=args.quarters,
+        num_deployments=args.deployments,
+        num_advisories=args.advisories,
+        quarter_days=args.days,
+    )
+    harness.print_results(results)
+
+
+if __name__ == "__main__":
+    main()
