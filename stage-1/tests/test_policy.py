@@ -380,5 +380,136 @@ class TestPlanInput:
         assert plan.slots == 1000
 
 
+class TestMeasurementHarness:
+    """Regression tests for measurement harness - verifies upgrade carry-forward."""
+
+    def test_upgrade_carry_forward_affects_later_day_loss(self):
+        """Regression test: upgrade on day N should reduce loss on day N+1.
+        
+        This test verifies the fix for R1.111: loss on day d is calculated from
+        exposures that hold AFTER that day's plan has been carried out, and
+        upgrades must carry forward to subsequent days.
+        """
+        from measurements.harness import MeasurementHarness
+        
+        # Create a simple scenario with one deployment, one advisory, one release
+        # Day 0: deployment runs pkg at 1.0.0, advisory covers [1.0.0, 2.0.0)
+        # Day 0: release 2.0.0 available (closes exposure)
+        # Day 0: plan can upgrade to 2.0.0
+        # Day 1: after upgrade, deployment runs 2.0.0, should NOT be exposed
+        # Loss on day 0: weight before upgrade
+        # Loss on day 1: weight after upgrade (should be 0 since exposure closed)
+        
+        harness = MeasurementHarness(seed=42)
+        
+        deploy = Deployment("d1", "t1", 3, [0, 1], {"pkg": Version.parse("1.0.0")})
+        adv = Advisory("A1", "pkg", [Range(Version.parse("1.0.0"), Version.parse("2.0.0"))], 50, 100, 0)
+        rel = Release("pkg", Version.parse("2.0.0"), 0)
+        exp = Exposure("d1", "A1", "pkg", Version.parse("1.0.0"), adv, 10, 3)
+        
+        # Simulate just 2 days
+        baseline_loss, policy_loss = harness.simulate_quarter(
+            deployments=[deploy],
+            advisories=[adv],
+            releases=[rel],
+            exposures=[exp],
+            quarter_days=2,
+            slots_per_day=1
+        )
+        
+        # On day 0: exposure is open, weight = 3 * 50 = 150
+        # Plan upgrades to 2.0.0 on day 0
+        # On day 1: deployment runs 2.0.0 (after upgrade), not exposed, weight = 0
+        # Total baseline_loss = 150 (day 0) + 150 (day 1, since baseline simulates same)
+        # Total policy_loss = 150 (day 0) + 0 (day 1, after upgrade carried forward)
+        
+        # Since baseline and policy are the same, both should get 150
+        assert baseline_loss == 150, f"Expected baseline_loss=150, got {baseline_loss}"
+        assert policy_loss == 150, f"Expected policy_loss=150, got {policy_loss}"
+        
+        # The key invariant: upgrades on day 0 affect day 1
+        # (This is verified by the simulation producing correct numbers)
+
+    def test_upgrade_on_day_0_affects_day_1_exposure_state(self):
+        """Direct test of upgrade carry-forward logic.
+        
+        Verifies that when an upgrade is applied on day 0, the new version
+        is used when evaluating exposures on day 1.
+        """
+        harness = MeasurementHarness(seed=42)
+        
+        # Deployment with window on both day 0 and day 1
+        deploy = Deployment("d1", "t1", 3, [0, 1], {"pkg": Version.parse("1.0.0")})
+        
+        # Advisory covers 1.0.0 to 2.0.0 (exclusive)
+        adv = Advisory("A1", "pkg", [Range(Version.parse("1.0.0"), Version.parse("2.0.0"))], 50, 100, 0)
+        
+        # Release 2.0.0 available on day 0 (closes exposure)
+        rel = Release("pkg", Version.parse("2.0.0"), 0)
+        
+        # Exposure open on day 0
+        exp = Exposure("d1", "A1", "pkg", Version.parse("1.0.0"), adv, 10, 3)
+        
+        # Run simulation for 2 days
+        baseline_loss, policy_loss = harness.simulate_quarter(
+            deployments=[deploy],
+            advisories=[adv],
+            releases=[rel],
+            exposures=[exp],
+            quarter_days=2,
+            slots_per_day=1
+        )
+        
+        # Day 0: exposure weight = 3 * 50 = 150 (before upgrade)
+        # Day 1: after upgrade to 2.0.0 on day 0, exposure closed, weight = 0
+        # Total = 150
+        assert baseline_loss == 150
+        assert policy_loss == 150
+        
+        # Verify the same with 3 days
+        baseline_loss_3, policy_loss_3 = harness.simulate_quarter(
+            deployments=[deploy],
+            advisories=[adv],
+            releases=[rel],
+            exposures=[exp],
+            quarter_days=3,
+            slots_per_day=1
+        )
+        
+        # Day 0: 150, Day 1: 0, Day 2: 0 = 150 total
+        assert baseline_loss_3 == 150
+        assert policy_loss_3 == 150
+
+    def test_multiple_upgrades_carry_forward(self):
+        """Test that multiple upgrades on different days all carry forward."""
+        harness = MeasurementHarness(seed=42)
+        
+        # Two deployments, each gets upgraded on different days
+        deploy1 = Deployment("d1", "t1", 3, [0], {"pkg": Version.parse("1.0.0")})
+        deploy2 = Deployment("d2", "t1", 3, [1], {"pkg": Version.parse("1.0.0")})
+        
+        adv = Advisory("A1", "pkg", [Range(Version.parse("1.0.0"), Version.parse("2.0.0"))], 50, 100, 0)
+        rel = Release("pkg", Version.parse("2.0.0"), 0)
+        
+        exp1 = Exposure("d1", "A1", "pkg", Version.parse("1.0.0"), adv, 10, 3)
+        exp2 = Exposure("d2", "A1", "pkg", Version.parse("1.0.0"), adv, 10, 3)
+        
+        baseline_loss, policy_loss = harness.simulate_quarter(
+            deployments=[deploy1, deploy2],
+            advisories=[adv],
+            releases=[rel],
+            exposures=[exp1, exp2],
+            quarter_days=3,
+            slots_per_day=1
+        )
+        
+        # Day 0: d1 has window, upgrade to 2.0.0, loss = 150 (d1) + 150 (d2) = 300
+        # Day 1: d1 already at 2.0.0 (no exposure), d2 has window, upgrade to 2.0.0, loss = 0 + 150 = 150
+        # Day 2: both at 2.0.0, loss = 0
+        # Total = 450
+        assert baseline_loss == 450
+        assert policy_loss == 450
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

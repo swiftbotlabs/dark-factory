@@ -171,53 +171,87 @@ class MeasurementHarness:
 
         Since our policy IS the baseline (§14), both should be equal.
         This method exists for future policy improvements to compare against.
+        
+        Key fix: Carry forward post-plan versions from one day to the next,
+        and calculate each day's loss only from exposures still holding
+        after that day's plan has been carried out (per R1.111).
         """
         baseline_loss = 0
         policy_loss = 0
 
-        # Group exposures by day for easier lookup
-        exposures_by_day: dict[int, list[Exposure]] = {}
-        for exp in exposures:
-            for d in range(exp.advisory.day, quarter_days):
-                if exp.is_open_on_day(d):
-                    exposures_by_day.setdefault(d, []).append(exp)
+        # Build initial current_versions from deployments (latest scans)
+        current_versions: dict[tuple[str, str], Version] = {}
+        for d in deployments:
+            for pkg, ver in d.scanned_versions.items():
+                current_versions[(d.deployment_id, pkg)] = ver
+
+        # For baseline, we also need to track versions separately
+        # (the baseline policy is the same as our policy, so both track same state)
+        baseline_versions = dict(current_versions)
+
+        # Map deployment_id -> deployment for quick lookup
+        deployments_by_id = {d.deployment_id: d for d in deployments}
+        advisories_by_id = {a.advisory_id: a for a in advisories}
 
         # Simulate each day
         for day in range(quarter_days):
-            day_exposures = exposures_by_day.get(day, [])
+            # Determine open exposures for this day based on CURRENT versions
+            day_exposures: list[Exposure] = []
+            for exp in exposures:
+                # Check if advisory is active on this day
+                if exp.advisory.day > day:
+                    continue
+                # Check if deployment's window includes this day
+                deploy = deployments_by_id.get(exp.deployment_id)
+                if deploy is None:
+                    continue
+                if (day % 7) not in deploy.windows:
+                    continue
+                # Check if deployment runs this package
+                if exp.package not in deploy.scanned_versions:
+                    continue
+                # Check if current version is exposed (using baseline_versions for baseline calc)
+                base_ver = baseline_versions.get((exp.deployment_id, exp.package))
+                if base_ver is None:
+                    base_ver = deploy.scanned_versions.get(exp.package)
+                if base_ver is None:
+                    continue
+                exposed = False
+                for r in exp.advisory.ranges:
+                    if r.contains(base_ver):
+                        exposed = True
+                        break
+                if not exposed:
+                    continue
+                day_exposures.append(exp)
 
             # Calculate baseline weight for this day (before plan)
             for exp in day_exposures:
                 baseline_loss += exp.weight_on_day(day)
 
-            # Generate plan for this day
+            # Generate plan for this day using the baseline policy
             plan_input = PlanInput(
                 day=day,
                 slots=slots_per_day,
                 deployments=deployments,
                 advisories=advisories,
                 releases=releases,
-                exposures=day_exposures
+                exposures=day_exposures,
             )
 
             upgrades = self.policy.select_upgrades(plan_input)
 
-            # Apply upgrades to calculate remaining exposures for loss
-            # Create a copy of current versions for this day
-            current_versions = {
-                d.deployment_id: dict(d.scanned_versions) for d in deployments
-            }
-
-            # Apply today's upgrades
+            # Apply upgrades to BOTH baseline_versions and current_versions
+            # (since they are the same policy, they track the same state)
             for upg in upgrades:
-                if upg.deployment_id in current_versions:
-                    current_versions[upg.deployment_id][upg.package] = upg.version
+                baseline_versions[(upg.deployment_id, upg.package)] = upg.version
+                current_versions[(upg.deployment_id, upg.package)] = upg.version
 
             # Calculate policy loss for this day (after plan carried out)
+            # Per R1.111: "weights of the exposures that hold once that day's plan has been carried out"
             for exp in day_exposures:
-                deploy_ver = current_versions[exp.deployment_id].get(exp.package)
+                deploy_ver = current_versions.get((exp.deployment_id, exp.package))
                 if deploy_ver is not None:
-                    # Check if still exposed
                     still_exposed = False
                     for r in exp.advisory.ranges:
                         if r.contains(deploy_ver):
