@@ -11,8 +11,8 @@ from .models import (
 )
 
 
-STATE_FILE = "/data/state.json"
-STATE_DIR = "/data"
+STATE_FILE = "./data/state.json"
+STATE_DIR = "./data"
 
 
 class Storage:

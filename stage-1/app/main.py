@@ -1,0 +1,570 @@
+from fastapi import FastAPI, Request, Header, HTTPException, status
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from typing import Optional, List, Dict, Any
+import json
+
+from .models import (
+    Team, Deployment, Release, Advisory, AdvisoryRange, Scan, DeploymentChange,
+    PlanRequest, Plan, PlanUpgrade, Exposure, Summary, ResetBody, NewTokenRequest,
+    Role, ErrorResponse, validate_version, validate_id, validate_package,
+    validate_idempotency_key, compare_versions, version_in_range
+)
+from .storage import storage
+
+app = FastAPI()
+
+
+# --- Error handling ---
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    if exc.status_code == 422:
+        return JSONResponse(
+            status_code=422,
+            content=ErrorResponse.create("validation_failed", exc.detail).model_dump()
+        )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=ErrorResponse.create(exc.detail.get("code", "error"), exc.detail.get("message", str(exc.detail))).model_dump()
+    )
+
+
+@app.exception_handler(ValidationError)
+async def validation_exception_handler(request: Request, exc: ValidationError):
+    return JSONResponse(
+        status_code=422,
+        content=ErrorResponse.create("validation_failed", str(exc)).model_dump()
+    )
+
+
+# --- Middleware for request validation order ---
+async def validate_request(
+    request: Request,
+    required_role: Optional[List[Role]] = None,
+    path_ids: Optional[Dict[str, str]] = None,
+    require_idempotency: bool = False,
+    require_body: bool = True
+):
+    """
+    Validates request in order:
+    1. Token
+    2. Permission (role)
+    3. Path IDs
+    4. Body
+    5. Idempotency key
+    6. Stale time
+    7. State needed
+    """
+    # 1. Token (except health and _test endpoints)
+    if not (request.url.path == "/health" or request.url.path.startswith("/_test/")):
+        auth_header = request.headers.get("Authorization")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "missing or invalid token"})
+        token = auth_header[7:]
+        token_record = storage.get_token_record(token)
+        if not token_record:
+            raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "unknown token"})
+        
+        # 2. Permission
+        if required_role and token_record.role not in required_role:
+            raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "token not allowed for this operation"})
+        
+        caller_id = storage.get_caller_id(token)
+        if not caller_id:
+            raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "token caller not found"})
+    else:
+        token = None
+        token_record = None
+        caller_id = "test"
+
+    # 3. Path IDs
+    if path_ids:
+        for param_name, param_value in path_ids.items():
+            # Validate format
+            valid, err = validate_id(param_value, param_name)
+            if not valid:
+                raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
+            # Check existence based on type
+            if param_name == "deployment_id":
+                dep = storage.get_deployment(param_value)
+                if not dep:
+                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+                # For team callers, check ownership
+                if token_record and token_record.role == Role.TEAM:
+                    if dep.team_id != token_record.team_id:
+                        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+            elif param_name == "advisory_id":
+                adv = storage.get_advisory(param_value)
+                if not adv:
+                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
+            elif param_name == "team_id":
+                team = storage.get_team(param_value)
+                if not team:
+                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
+
+    # 4. Body - will be validated by Pydantic in endpoint
+
+    # 5. Idempotency key
+    if require_idempotency:
+        idempotency_key = request.headers.get("Idempotency-Key")
+        if not idempotency_key:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+        valid, err = validate_idempotency_key(idempotency_key)
+        if not valid:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+        
+        # Check for repeat
+        cached = storage.check_idempotency(caller_id, idempotency_key)
+        if cached is not None:
+            # Return cached response
+            return cached
+        
+        # Store key for later recording (we'll record after successful processing)
+        request.state.idempotency_key = idempotency_key
+        request.state.caller_id = caller_id
+
+    # 6. Stale time check - only for state-changing requests
+    if require_body and hasattr(request.state, 'body_day'):
+        body_day = request.state.body_day
+        highest_day = storage.get_highest_day()
+        if body_day < highest_day:
+            raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+
+    return None
+
+
+# --- Endpoints ---
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+@app.post("/_test/reset")
+async def reset(request: Request, body: ResetBody):
+    # Validate body - check for extra fields
+    body_dict = await request.json()
+    allowed_fields = {"teams", "deployments", "feed_token", "scanner_token", "ops_token"}
+    if set(body_dict.keys()) != allowed_fields:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid reset body"})
+    
+    # Validate tokens are unique
+    tokens = [body.feed_token, body.scanner_token, body.ops_token]
+    if len(set(tokens)) != 3 or any(not t for t in tokens):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "tokens must be unique and non-empty"})
+    
+    # Validate team_ids in deployments match teams
+    team_ids = {t.team_id for t in body.teams}
+    for dep in body.deployments:
+        if dep.team_id not in team_ids:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "deployment references unknown team"})
+    
+    # Validate team tokens are unique
+    team_tokens = [t.token for t in body.teams]
+    if len(set(team_tokens)) != len(team_tokens):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "team tokens must be unique"})
+    
+    # All validation passed - perform reset
+    storage._init_empty()
+    
+    # Add teams and their tokens
+    for team in body.teams:
+        storage.add_team(team)
+        storage.add_token(team.token, Role.TEAM, team.team_id, 0)
+    
+    # Add deployments
+    for dep in body.deployments:
+        storage.add_deployment(dep)
+    
+    # Add role tokens
+    storage.add_token(body.feed_token, Role.FEED, None, 0)
+    storage.add_token(body.scanner_token, Role.SCANNER, None, 0)
+    storage.add_token(body.ops_token, Role.OPS, None, 0)
+    
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.get("/_test/export")
+async def export():
+    return storage.export_state()
+
+
+@app.post("/_test/import")
+async def import_state(request: Request):
+    body = await request.json()
+    try:
+        storage.import_state(body)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid import document"})
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.post("/tokens")
+async def create_token(request: Request, body: NewTokenRequest):
+    # Validate exactly one of role, feed, scanner
+    role_count = sum(1 for x in [body.role, body.feed, body.scanner] if x)
+    if role_count != 1:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role, feed, scanner required"})
+    
+    # Validate team exists
+    team = storage.get_team(body.team_id)
+    if not team:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
+    
+    # Validate token not taken
+    if body.token in storage.tokens:
+        raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token already taken"})
+    
+    # Determine role
+    if body.role:
+        role = body.role
+    elif body.feed:
+        role = Role.FEED
+    elif body.scanner:
+        role = Role.SCANNER
+    else:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
+    
+    # Replace token
+    old_token = team.token
+    if not storage.replace_token(old_token, body.token, role, body.team_id, body.day):
+        raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token replacement failed"})
+    
+    # Update team token
+    team.token = body.token
+    storage._save()
+    
+    return {"token": {"team_id": body.team_id, "day": body.day}}
+
+
+@app.post("/releases")
+async def create_release(request: Request, body: Release):
+    # Body validation
+    valid, err = validate_package(body.package)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    valid, err = validate_version(body.version)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    if body.day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    # Check already released
+    if storage.get_release(body.package, body.version):
+        raise HTTPException(status_code=409, detail={"code": "already_released", "message": "release already exists"})
+    
+    # Update highest day
+    storage.set_highest_day(body.day)
+    
+    release = Release(package=body.package, version=body.version, day=body.day)
+    storage.add_release(release)
+    
+    return JSONResponse(status_code=201, content={"release": release.model_dump()})
+
+
+@app.post("/advisories")
+async def create_advisory(request: Request, body: Advisory):
+    # Body validation
+    valid, err = validate_id(body.advisory_id, "advisory_id")
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    valid, err = validate_package(body.package)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    if len(body.ranges) < 1 or len(body.ranges) > 10:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "ranges must have 1-10 entries"})
+    for r in body.ranges:
+        if r.introduced:
+            valid, err = validate_version(r.introduced)
+            if not valid:
+                raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+        if r.fixed:
+            valid, err = validate_version(r.fixed)
+            if not valid:
+                raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+        if r.introduced and r.fixed:
+            if compare_versions(r.introduced, r.fixed) >= 0:
+                raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "introduced must be older than fixed"})
+    if body.severity < 0 or body.severity > 100:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "severity must be 0-100"})
+    if body.likelihood < 0 or body.likelihood > 1000:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "likelihood must be 0-1000"})
+    if body.day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    # Check already exists
+    if storage.get_advisory(body.advisory_id):
+        raise HTTPException(status_code=409, detail={"code": "already_exists", "message": "advisory already exists"})
+    
+    # Update highest day
+    storage.set_highest_day(body.day)
+    
+    advisory = Advisory(
+        advisory_id=body.advisory_id,
+        package=body.package,
+        ranges=body.ranges,
+        severity=body.severity,
+        likelihood=body.likelihood,
+        day=body.day
+    )
+    storage.add_advisory(advisory)
+    
+    # Recompute exposures for all deployments that have scans
+    storage.recompute_all_exposures()
+    
+    return JSONResponse(status_code=201, content={"advisory": advisory.model_dump()})
+
+
+@app.post("/advisories/{advisory_id}/exploited")
+async def mark_exploited(advisory_id: str, request: Request, body: dict):
+    # Validate body - should have day
+    if "day" not in body:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day required"})
+    day = body["day"]
+    if not isinstance(day, int) or day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be integer >= 0"})
+    
+    # Check advisory exists
+    if not storage.get_advisory(advisory_id):
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
+    
+    # Update highest day
+    storage.set_highest_day(day)
+    
+    if not storage.mark_advisory_exploited(advisory_id, day):
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
+    
+    # Recompute exposures
+    storage.recompute_all_exposures()
+    
+    return JSONResponse(status_code=200, content={})
+
+
+@app.post("/deployments/{deployment_id}/scans")
+async def report_scan(deployment_id: str, request: Request, body: Scan):
+    # Validate body
+    if body.deployment_id != deployment_id:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "deployment_id mismatch"})
+    if body.day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    for pkg, ver in body.packages.items():
+        valid, err = validate_package(pkg)
+        if not valid:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+        valid, err = validate_version(ver)
+        if not valid:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Update highest day
+    storage.set_highest_day(body.day)
+    
+    storage.add_scan(body)
+    
+    return JSONResponse(status_code=200, content={})
+
+
+@app.post("/deployments/{deployment_id}/changes")
+async def change_deployment(deployment_id: str, request: Request, body: DeploymentChange):
+    # Validate body
+    if body.deployment_id != deployment_id:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "deployment_id mismatch"})
+    if body.day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    # Update highest day
+    storage.set_highest_day(body.day)
+    
+    storage.add_change(body)
+    
+    return JSONResponse(status_code=200, content={})
+
+
+@app.get("/deployments/{deployment_id}")
+async def get_deployment(deployment_id: str, request: Request):
+    dep = storage.get_deployment(deployment_id)
+    if not dep:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+    return {"deployment": dep.model_dump()}
+
+
+@app.get("/deployments/{deployment_id}/exposures")
+async def get_exposures(deployment_id: str, request: Request, limit: int = 100, after: Optional[str] = None):
+    # Validate limit
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "limit must be 1-500"})
+    
+    exposures = storage.get_exposures_for_deployment(deployment_id)
+    
+    # Sort by deployment_id, advisory_id
+    exposures.sort(key=lambda e: (e.deployment_id, e.advisory_id))
+    
+    # Handle after
+    if after:
+        parts = after.split("/")
+        if len(parts) != 2:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "after must be deployment_id/advisory_id"})
+        after_dep, after_adv = parts
+        # Filter to those after
+        exposures = [e for e in exposures if (e.deployment_id, e.advisory_id) > (after_dep, after_adv)]
+    
+    return {"exposures": [e.model_dump() for e in exposures[:limit]]}
+
+
+@app.get("/advisories/{advisory_id}")
+async def get_advisory(advisory_id: str, request: Request):
+    adv = storage.get_advisory(advisory_id)
+    if not adv:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
+    return {"advisory": adv.model_dump()}
+
+
+@app.get("/summary")
+async def get_summary(request: Request):
+    summary = storage.compute_summary()
+    return {"summary": summary.model_dump()}
+
+
+@app.post("/plans")
+async def create_plan(request: Request, body: PlanRequest):
+    # Validate body
+    if body.slots < 0 or body.slots > 1000:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "slots must be 0-1000"})
+    if body.day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    # Check if plan already exists for this day
+    if storage.get_plan(body.day):
+        raise HTTPException(status_code=409, detail={"code": "already_planned", "message": "plan already exists for this day"})
+    
+    # Update highest day
+    storage.set_highest_day(body.day)
+    
+    # Compute plan using policy
+    plan = compute_plan(body.day, body.slots)
+    storage.add_plan(plan)
+    
+    return JSONResponse(status_code=201, content={"plan": plan.model_dump()})
+
+
+def compute_plan(day: int, slots: int) -> Plan:
+    """
+    Compute plan following the policy from the spec:
+    For a plan, list each open exposure on a deployment whose windows include the plan's day
+    and which some released version newer than the one the deployment runs would close.
+    Rank them by weight on that day, highest first; on a tie, the lower deployment_id, then the lower advisory_id.
+    Take them in order: if the plan has no upgrade yet for that deployment and package,
+    add one to the oldest released version newer than the one the deployment runs that lies
+    outside every range of that advisory. Stop when the plan has slots upgrades or the list ends.
+    """
+    # Get all open exposures
+    open_exposures = storage.get_all_exposures()
+    
+    # Filter: deployment's windows include the plan's day
+    filtered = []
+    for exp in open_exposures:
+        dep = storage.get_deployment(exp.deployment_id)
+        if not dep:
+            continue
+        if (day % 7) not in dep.windows:
+            continue
+        
+        # Check if there's a released version newer than what deployment runs that would close this exposure
+        scan = storage.get_scan(exp.deployment_id)
+        if not scan:
+            continue
+        current_version = scan.packages.get(exp.package)
+        if not current_version:
+            continue
+        
+        # Find releases for this package that are newer than current
+        releases = storage.get_releases_for_package(exp.package)
+        newer_releases = [r for r in releases if compare_versions(r.version, current_version) > 0]
+        if not newer_releases:
+            continue
+        
+        # Check if any newer release closes the exposure
+        adv = storage.get_advisory(exp.advisory_id)
+        if not adv:
+            continue
+        
+        closes = False
+        for r in newer_releases:
+            # Check if version is outside all ranges of this advisory
+            outside_all = True
+            for adv_range in adv.ranges:
+                if version_in_range(r.version, adv_range.introduced, adv_range.fixed):
+                    outside_all = False
+                    break
+            if outside_all:
+                closes = True
+                break
+        
+        if not closes:
+            continue
+        
+        filtered.append(exp)
+    
+    # Compute weight for each exposure on this day
+    def compute_weight(exp: Exposure) -> int:
+        adv = storage.get_advisory(exp.advisory_id)
+        dep = storage.get_deployment(exp.deployment_id)
+        if not adv or not dep:
+            return 0
+        criticality = dep.criticality
+        severity = adv.severity
+        exploited_factor = 10 if adv.exploited and adv.exploited_day is not None and adv.exploited_day <= day else 1
+        overdue_factor = 5 if day > exp.fix_by else 1
+        return criticality * severity * exploited_factor * overdue_factor
+    
+    # Sort by weight desc, then deployment_id asc, then advisory_id asc
+    filtered.sort(key=lambda e: (-compute_weight(e), e.deployment_id, e.advisory_id))
+    
+    # Build upgrades
+    upgrades = []
+    used_deployment_package = set()  # (deployment_id, package)
+    
+    for exp in filtered:
+        if len(upgrades) >= slots:
+            break
+        
+        key = (exp.deployment_id, exp.package)
+        if key in used_deployment_package:
+            continue
+        
+        # Find the oldest released version newer than current that closes the exposure
+        scan = storage.get_scan(exp.deployment_id)
+        if not scan:
+            continue
+        current_version = scan.packages.get(exp.package)
+        if not current_version:
+            continue
+        
+        releases = storage.get_releases_for_package(exp.package)
+        newer_releases = [r for r in releases if compare_versions(r.version, current_version) > 0]
+        newer_releases.sort(key=lambda r: parse_version(r.version))
+        
+        adv = storage.get_advisory(exp.advisory_id)
+        if not adv:
+            continue
+        
+        for r in newer_releases:
+            outside_all = True
+            for adv_range in adv.ranges:
+                if version_in_range(r.version, adv_range.introduced, adv_range.fixed):
+                    outside_all = False
+                    break
+            if outside_all:
+                upgrades.append(PlanUpgrade(
+                    deployment_id=exp.deployment_id,
+                    package=exp.package,
+                    version=r.version
+                ))
+                used_deployment_package.add(key)
+                break
+    
+    return Plan(day=day, slots=slots, upgrades=upgrades)
+
+
+def parse_version(version: str) -> tuple[int, int, int]:
+    parts = version.split(".")
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
