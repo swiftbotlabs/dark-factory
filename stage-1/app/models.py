@@ -63,9 +63,14 @@ class Advisory(BaseModel):
     exploited_day: Optional[int] = None
 
 
+class ScanPackage(BaseModel):
+    package: str
+    version: str
+
+
 class Scan(BaseModel):
     deployment_id: str
-    packages: Dict[str, str]  # package -> version
+    packages: List[ScanPackage]
     day: int
 
 

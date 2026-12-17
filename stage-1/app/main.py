@@ -347,18 +347,32 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "deployment_id mismatch"})
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
-    for pkg, ver in body.packages.items():
-        valid, err = validate_package(pkg)
+    
+    # Check for duplicate packages
+    seen_packages = set()
+    for pkg_item in body.packages:
+        if pkg_item.package in seen_packages:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "package listed twice"})
+        seen_packages.add(pkg_item.package)
+        
+        valid, err = validate_package(pkg_item.package)
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
-        valid, err = validate_version(ver)
+        valid, err = validate_version(pkg_item.version)
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+        
+        # Check if release exists
+        if not storage.get_release(pkg_item.package, pkg_item.version):
+            raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
     # Update highest day
     storage.set_highest_day(body.day)
     
-    storage.add_scan(body)
+    # Convert to internal format for storage
+    packages_dict = {pkg_item.package: pkg_item.version for pkg_item in body.packages}
+    scan = Scan(deployment_id=deployment_id, packages=packages_dict, day=body.day)
+    storage.add_scan(scan)
     
     return JSONResponse(status_code=200, content={})
 
