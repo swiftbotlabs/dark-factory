@@ -69,7 +69,6 @@ class ScanPackage(BaseModel):
 
 
 class Scan(BaseModel):
-    deployment_id: str
     packages: List[ScanPackage]
     day: int
 

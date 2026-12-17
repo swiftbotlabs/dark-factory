@@ -343,8 +343,6 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
 @app.post("/deployments/{deployment_id}/scans")
 async def report_scan(deployment_id: str, request: Request, body: Scan):
     # Validate body
-    if body.deployment_id != deployment_id:
-        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "deployment_id mismatch"})
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
