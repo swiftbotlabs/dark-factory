@@ -138,11 +138,11 @@ class Storage:
                 return None
             return self.idempotency_keys[caller_id].get(key)
 
-    def record_idempotency(self, caller_id: str, key: str, response: Dict[str, Any]):
+    def record_idempotency(self, caller_id: str, key: str, response: Dict[str, Any], status_code: int = 200):
         with self._lock:
             if caller_id not in self.idempotency_keys:
                 self.idempotency_keys[caller_id] = {}
-            self.idempotency_keys[caller_id][key] = response
+            self.idempotency_keys[caller_id][key] = {"body": response, "status_code": status_code}
             self._save()
 
     # --- Teams ---

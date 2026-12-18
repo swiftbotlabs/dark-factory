@@ -129,10 +129,10 @@ async def validate_idempotency_and_stale(request: Request, caller_id: str, body_
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
         
-        # Check for repeat
+        # Check for repeat (before stale_time per R1.116)
         cached = storage.check_idempotency(caller_id, idempotency_key)
         if cached is not None:
-            # Return cached response
+            # Return cached response with original status code
             return cached
         
         # Store key for later recording (we'll record after successful processing)
