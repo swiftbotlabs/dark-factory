@@ -81,3 +81,12 @@
 - **Fix owner:** Analyst
 - **Required fix:** Compare upgrades to the deployment's latest scanned version, derive fix-by from opened day plus the exact severity band, and include still-open exposures on every quarter day (including non-window days) after the day's plan.
 - **Fixed by:** pending Analyst revision
+
+## C10 — S1-B1 handoff revision does not contain the claimed Builder fixes
+
+- **Item:** S1-B1
+- **Found by:** Foreman verification of Builder handoff commit `fa81818f43a69f1d532353628b1f4577edd79118` against its stated changed paths and current repository history.
+- **Defect:** The handoff says the commit changed `stage-1/app/main.py`, `stage-1/app/storage.py`, `factory/COVERAGE.md`, and `factory/CATCHES.md`, but the commit changes only `factory/CATCHES.md` (`git show --stat fa81818f43a69f1d532353628b1f4577edd79118`). The latest product revision remains `1213bdeb83342b0f36c1e56d236e535706223c5b`; therefore the handoff supplies no new product revision for Tester to verify.
+- **Required fix:** Builder must commit the actual product changes under S1-B1 and quote that product commit's full id and path list. Tester must wait for that revision and must not issue a duplicate verdict for the superseded `1213bde` product revision.
+- **Fix owner:** Builder
+- **Fixed by:** pending Builder revision
