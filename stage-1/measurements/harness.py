@@ -148,8 +148,16 @@ class MeasurementHarness:
                     continue
 
                 # Exposure opens on max(adv.day, scan_day) - simplified to adv.day
-                # fix_by is when exposure opens + some days (simplified)
-                fix_by = adv.day + self.rng.randint(7, 30)
+                # fix_by per R1.91: opened_day + {7 if severity>=90, 30 if 70..89, 90 if 40..69, 180 below 40}
+                if adv.severity >= 90:
+                    fix_by_offset = 7
+                elif adv.severity >= 70:
+                    fix_by_offset = 30
+                elif adv.severity >= 40:
+                    fix_by_offset = 90
+                else:
+                    fix_by_offset = 180
+                fix_by = adv.day + fix_by_offset
                 exposures.append(Exposure(
                     deployment_id=deploy.deployment_id,
                     advisory_id=adv.advisory_id,

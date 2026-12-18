@@ -172,11 +172,18 @@ class UpgradePolicy:
             # Check if deployment runs this package (from latest scan)
             if exp.package not in deploy.scanned_versions:
                 continue
-            # Check if exposure is open on this day
-            if not exp.is_open_on_day(day):
+            # Check if exposure is open on this day using the deployment's ACTUAL current version
+            # (the version the deployment runs, not the exposure's stale current_version)
+            actual_current_version = deploy.scanned_versions[exp.package]
+            is_open = False
+            for r in exp.advisory.ranges:
+                if r.contains(actual_current_version):
+                    is_open = True
+                    break
+            if not is_open:
                 continue
-            # Check if there's a released version newer than current that closes this exposure
-            current_ver = exp.current_version
+            # Check if there's a released version newer than the deployment's actual version that closes this exposure
+            current_ver = actual_current_version
             advisory = exp.advisory
             pkg_releases = releases_by_package.get(advisory.package, [])
             newer_releases = [r for r in pkg_releases if r.version > current_ver]
