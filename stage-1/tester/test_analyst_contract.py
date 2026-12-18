@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import measurements.harness as harness_module
 from measurements.harness import MeasurementHarness
 from policy.upgrade_policy import (
     Advisory,
@@ -33,7 +34,7 @@ def test_upgrade_must_be_newer_than_version_deployment_actually_runs():
     advisory = Advisory(
         "A1",
         "libz",
-        [Range(Version.parse("1.0.0"), Version.parse("3.0.0"))],
+        [Range(Version.parse("1.0.0"), Version.parse("1.2.0"))],
         75,
         120,
         0,
