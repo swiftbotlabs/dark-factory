@@ -74,7 +74,6 @@ class Scan(BaseModel):
 
 
 class DeploymentChange(BaseModel):
-    deployment_id: str
     day: int
     criticality: Optional[int] = Field(default=None, ge=1, le=5)
     windows: Optional[List[int]] = None

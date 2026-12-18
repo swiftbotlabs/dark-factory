@@ -21,7 +21,7 @@ app = FastAPI()
 async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
         status_code=422,
-        content=ErrorResponse.create("validation_failed", "validation failed").model_dump()
+        content={"error": {"code": "validation_failed", "message": "validation failed"}}
     )
 
 @app.exception_handler(HTTPException)
@@ -34,20 +34,17 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         else:
             code = "validation_failed"
             message = str(exc.detail)
-        return JSONResponse(
-            status_code=422,
-            content=ErrorResponse.create(code, message).model_dump()
-        )
-    # For other status codes, exc.detail should be a dict with code and message
-    if isinstance(exc.detail, dict):
-        code = exc.detail.get("code", "error")
-        message = exc.detail.get("message", str(exc.detail))
     else:
-        code = "error"
-        message = str(exc.detail)
+        # For other status codes, exc.detail should be a dict with code and message
+        if isinstance(exc.detail, dict):
+            code = exc.detail.get("code", "error")
+            message = exc.detail.get("message", str(exc.detail))
+        else:
+            code = "error"
+            message = str(exc.detail)
     return JSONResponse(
         status_code=exc.status_code,
-        content=ErrorResponse.create(code, message).model_dump()
+        content={"error": {"code": code, "message": message}}
     )
 
 
@@ -55,7 +52,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 async def validation_exception_handler(request: Request, exc: ValidationError):
     return JSONResponse(
         status_code=422,
-        content=ErrorResponse.create("validation_failed", "validation failed").model_dump()
+        content={"error": {"code": "validation_failed", "message": "validation failed"}}
     )
 
 
@@ -300,6 +297,13 @@ async def create_release(request: Request, body: Release):
 
 @app.post("/advisories")
 async def create_advisory(request: Request, body: Advisory):
+    cached = await validate_request(request, required_role=[Role.FEED], require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Store day for stale check
+    request.state.body_day = body.day
+    
     # Body validation
     valid, err = validate_id(body.advisory_id, "advisory_id")
     if not valid:
@@ -348,7 +352,14 @@ async def create_advisory(request: Request, body: Advisory):
     # Recompute exposures for all deployments that have scans
     storage.recompute_all_exposures()
     
-    return JSONResponse(status_code=201, content={"advisory": advisory.model_dump()})
+    response_content = {"advisory": advisory.model_dump()}
+    response = JSONResponse(status_code=201, content=response_content)
+    
+    # Record idempotency
+    if hasattr(request.state, 'idempotency_key'):
+        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    
+    return response
 
 
 @app.post("/advisories/{advisory_id}/exploited")
