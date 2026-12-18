@@ -220,15 +220,28 @@ async def import_state(request: Request):
 
 @app.post("/tokens")
 async def create_token(request: Request, body: NewTokenRequest):
-    # Validate exactly one of role, feed, scanner
-    role_count = sum(1 for x in [body.role, body.feed, body.scanner] if x)
-    if role_count != 1:
-        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role, feed, scanner required"})
+    # Validate exactly one of role, feed, scanner, team_id
+    selectors = sum(1 for x in [body.role, body.feed, body.scanner, body.team_id] if x)
+    if selectors != 1:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role, feed, scanner, team_id required"})
     
-    # Validate team exists
-    team = storage.get_team(body.team_id)
-    if not team:
-        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
+    # Call validate_request for ops token and idempotency key
+    cached = await validate_request(request, required_role=[Role.OPS], require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Store day for stale check
+    request.state.body_day = body.day
+    
+    # If team_id provided, validate team exists
+    team_id = body.team_id
+    if team_id:
+        team = storage.get_team(team_id)
+        if not team:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
+    else:
+        # For feed/scanner roles, team_id is not required
+        team_id = None
     
     # Validate token not taken
     if body.token in storage.tokens:
@@ -245,15 +258,26 @@ async def create_token(request: Request, body: NewTokenRequest):
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
     
     # Replace token
-    old_token = team.token
-    if not storage.replace_token(old_token, body.token, role, body.team_id, body.day):
-        raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token replacement failed"})
+    if team_id:
+        old_token = storage.get_team(team_id).token
+        if not storage.replace_token(old_token, body.token, role, team_id, body.day):
+            raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token replacement failed"})
+        
+        # Update team token
+        team = storage.get_team(team_id)
+        team.token = body.token
+        storage._save()
+    else:
+        # For feed/scanner, just add new token
+        storage.add_token(body.token, role, None, body.day)
     
-    # Update team token
-    team.token = body.token
-    storage._save()
+    response_content = {"token": {"team_id": team_id, "day": body.day}} if team_id else {"token": {"day": body.day}}
     
-    return {"token": {"team_id": body.team_id, "day": body.day}}
+    # Record idempotency
+    if hasattr(request.state, 'idempotency_key'):
+        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    
+    return response_content
 
 
 @app.post("/releases")

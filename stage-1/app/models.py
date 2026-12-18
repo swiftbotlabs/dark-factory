@@ -122,12 +122,12 @@ class ResetBody(BaseModel):
 
 
 class NewTokenRequest(BaseModel):
-    team_id: str
     token: str
     day: int
     role: Optional[Role] = None
     feed: Optional[bool] = None
     scanner: Optional[bool] = None
+    team_id: Optional[str] = None
 
     @field_validator("role", "feed", "scanner", mode="before")
     @classmethod
