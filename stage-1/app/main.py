@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Request, Header, HTTPException, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from typing import Optional, List, Dict, Any
@@ -16,16 +17,37 @@ app = FastAPI()
 
 
 # --- Error handling ---
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content=ErrorResponse.create("validation_failed", "validation failed").model_dump()
+    )
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     if exc.status_code == 422:
+        # exc.detail could be a dict (our format) or a string
+        if isinstance(exc.detail, dict):
+            code = exc.detail.get("code", "validation_failed")
+            message = exc.detail.get("message", "validation failed")
+        else:
+            code = "validation_failed"
+            message = str(exc.detail)
         return JSONResponse(
             status_code=422,
-            content=ErrorResponse.create("validation_failed", exc.detail).model_dump()
+            content=ErrorResponse.create(code, message).model_dump()
         )
+    # For other status codes, exc.detail should be a dict with code and message
+    if isinstance(exc.detail, dict):
+        code = exc.detail.get("code", "error")
+        message = exc.detail.get("message", str(exc.detail))
+    else:
+        code = "error"
+        message = str(exc.detail)
     return JSONResponse(
         status_code=exc.status_code,
-        content=ErrorResponse.create(exc.detail.get("code", "error"), exc.detail.get("message", str(exc.detail))).model_dump()
+        content=ErrorResponse.create(code, message).model_dump()
     )
 
 
