@@ -413,7 +413,15 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
 
 @app.post("/deployments/{deployment_id}/scans")
 async def report_scan(deployment_id: str, request: Request, body: Scan):
-    # Validate body
+    # Validate: token, permission (scanner), path IDs, body, repeated key, stale_time
+    cached = await validate_request(request, required_role=[Role.SCANNER], path_ids={"deployment_id": deployment_id}, require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Store day for stale check
+    request.state.body_day = body.day
+    
+    # Validate day
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
@@ -435,31 +443,62 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
         if not storage.get_release(pkg_item.package, pkg_item.version):
             raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
+    # Check deployment exists
+    dep = storage.get_deployment(deployment_id)
+    if not dep:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+    
     # Update highest day
     storage.set_highest_day(body.day)
     
     # Convert to internal format for storage
     packages_dict = {pkg_item.package: pkg_item.version for pkg_item in body.packages}
-    scan = Scan(deployment_id=deployment_id, packages=packages_dict, day=body.day)
-    storage.add_scan(scan)
+    scan = Scan(packages=packages_dict, day=body.day)
+    storage.add_scan(deployment_id, scan)
     
-    return JSONResponse(status_code=200, content={})
+    # Return deployment with updated packages and last_scan_day
+    updated_dep = storage.get_deployment(deployment_id)
+    return {"deployment": updated_dep.model_dump()}
 
 
 @app.post("/deployments/{deployment_id}/changes")
 async def change_deployment(deployment_id: str, request: Request, body: DeploymentChange):
-    # Validate body
-    if body.deployment_id != deployment_id:
-        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "deployment_id mismatch"})
+    # Validate: token, permission (ops), path IDs, body, repeated key, stale_time
+    cached = await validate_request(request, required_role=[Role.OPS], path_ids={"deployment_id": deployment_id}, require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Store day for stale check
+    request.state.body_day = body.day
+    
+    # Validate day
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    # Validate windows if provided
+    if body.windows is not None:
+        if len(body.windows) < 1:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be non-empty"})
+        if len(set(body.windows)) != len(body.windows):
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be distinct"})
+        for w in body.windows:
+            if w < 0 or w > 6:
+                raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be 0-6"})
+    
+    # Check deployment exists
+    dep = storage.get_deployment(deployment_id)
+    if not dep:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
     
     # Update highest day
     storage.set_highest_day(body.day)
     
-    storage.add_change(body)
+    # Apply the change
+    storage.apply_change(deployment_id, body)
     
-    return JSONResponse(status_code=200, content={})
+    # Return updated deployment
+    updated_dep = storage.get_deployment(deployment_id)
+    return {"deployment": updated_dep.model_dump()}
 
 
 @app.get("/deployments/{deployment_id}")
