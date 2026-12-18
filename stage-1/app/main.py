@@ -48,13 +48,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content={"error": {"code": code, "message": message}}
     )
 
-@app.exception_handler(starlette.exceptions.HTTPException)
-async def starlette_http_exception_handler(request: Request, exc: starlette.exceptions.HTTPException):
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"error": {"code": "error", "message": str(exc.detail)}}
-    )
-
+# Do not add separate starlette handler - FastAPI's HTTPException inherits from starlette's
+# and will be caught by the handler above. Adding both causes double handling.
 
 @app.exception_handler(ValidationError)
 async def validation_exception_handler(request: Request, exc: ValidationError):
@@ -69,12 +64,13 @@ async def validate_request(
     request: Request,
     required_role: Optional[List[Role]] = None,
     path_ids: Optional[Dict[str, str]] = None,
+    check_existence: Optional[Dict[str, callable]] = None,
 ):
     """
     Validates request in order (steps 1-3):
     1. Token
     2. Permission (role)
-    3. Path IDs (format only, not existence)
+    3. Path IDs (format and existence)
     Returns (caller_id, token_record) for later steps
     """
     # 1. Token (except health and _test endpoints)
@@ -99,13 +95,19 @@ async def validate_request(
         token_record = None
         caller_id = "test"
 
-    # 3. Path IDs (format validation only)
+    # 3. Path IDs (format validation and existence)
     if path_ids:
         for param_name, param_value in path_ids.items():
-            # Validate format only
+            # Validate format
             valid, err = validate_id(param_value, param_name)
             if not valid:
                 raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
+            
+            # Check existence if checker provided
+            if check_existence and param_name in check_existence:
+                checker = check_existence[param_name]
+                if not checker(param_value):
+                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
 
     return caller_id, token_record
 

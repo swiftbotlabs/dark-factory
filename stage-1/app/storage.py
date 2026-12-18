@@ -57,7 +57,8 @@ class Storage:
         self.releases = {}
         for pkg, versions in data.get("releases", {}).items():
             self.releases[pkg] = {v: Release(**rel) for v, rel in versions.items()}
-        self.advisories = {a["advisory_id"]: Advisory(**a) for a in data.get("advisories", [])}
+        # advisories is serialized as dict keyed by advisory_id
+        self.advisories = {aid: Advisory(**adv) for aid, adv in data.get("advisories", {}).items()}
         self.scans = {s["deployment_id"]: Scan(**s) for s in data.get("scans", [])}
         self.changes = [DeploymentChange(**c) for c in data.get("changes", [])]
         self.plans = {int(day): Plan(**p) for day, p in data.get("plans", {}).items()}
