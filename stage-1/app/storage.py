@@ -256,6 +256,20 @@ class Storage:
                 self._recompute_exposures_for_deployment(change.deployment_id)
             self._save()
 
+    def apply_change(self, deployment_id: str, change: DeploymentChange):
+        """Apply a deployment change from the API (which doesn't include deployment_id in body)."""
+        with self._lock:
+            if deployment_id not in self.deployments:
+                raise ValueError("deployment not found")
+            d = self.deployments[deployment_id]
+            if change.criticality is not None:
+                d.criticality = change.criticality
+            if change.windows is not None:
+                d.windows = change.windows
+            self.changes.append(DeploymentChange(deployment_id=deployment_id, day=change.day, criticality=change.criticality, windows=change.windows))
+            self._recompute_exposures_for_deployment(deployment_id)
+            self._save()
+
     # --- Plans ---
     def get_plan(self, day: int) -> Optional[Plan]:
         with self._lock:

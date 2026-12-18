@@ -61,18 +61,13 @@ async def validate_request(
     request: Request,
     required_role: Optional[List[Role]] = None,
     path_ids: Optional[Dict[str, str]] = None,
-    require_idempotency: bool = False,
-    require_body: bool = True
 ):
     """
-    Validates request in order:
+    Validates request in order (steps 1-3):
     1. Token
     2. Permission (role)
-    3. Path IDs
-    4. Body
-    5. Idempotency key
-    6. Stale time
-    7. State needed
+    3. Path IDs (format only, not existence)
+    Returns (caller_id, token_record) for later steps
     """
     # 1. Token (except health and _test endpoints)
     if not (request.url.path == "/health" or request.url.path.startswith("/_test/")):
@@ -96,33 +91,24 @@ async def validate_request(
         token_record = None
         caller_id = "test"
 
-    # 3. Path IDs
+    # 3. Path IDs (format validation only)
     if path_ids:
         for param_name, param_value in path_ids.items():
-            # Validate format
+            # Validate format only
             valid, err = validate_id(param_value, param_name)
             if not valid:
                 raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
-            # Check existence based on type
-            if param_name == "deployment_id":
-                dep = storage.get_deployment(param_value)
-                if not dep:
-                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
-                # For team callers, check ownership
-                if token_record and token_record.role == Role.TEAM:
-                    if dep.team_id != token_record.team_id:
-                        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
-            elif param_name == "advisory_id":
-                adv = storage.get_advisory(param_value)
-                if not adv:
-                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
-            elif param_name == "team_id":
-                team = storage.get_team(param_value)
-                if not team:
-                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
 
-    # 4. Body - will be validated by Pydantic in endpoint
+    return caller_id, token_record
 
+
+async def validate_idempotency_and_stale(request: Request, caller_id: str, body_day: int, require_idempotency: bool = True):
+    """
+    Validates request in order (steps 5-6):
+    5. Idempotency key
+    6. Stale time
+    Returns cached response if idempotency key was seen before, None otherwise
+    """
     # 5. Idempotency key
     if require_idempotency:
         idempotency_key = request.headers.get("Idempotency-Key")
@@ -143,11 +129,9 @@ async def validate_request(
         request.state.caller_id = caller_id
 
     # 6. Stale time check - only for state-changing requests
-    if require_body and hasattr(request.state, 'body_day'):
-        body_day = request.state.body_day
-        highest_day = storage.get_highest_day()
-        if body_day < highest_day:
-            raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
 
     return None
 
@@ -220,27 +204,42 @@ async def import_state(request: Request):
 
 @app.post("/tokens")
 async def create_token(request: Request, body: NewTokenRequest):
+    # 1-3: Token, permission, path IDs (no path IDs for this endpoint)
+    result = await validate_request(request, required_role=[Role.OPS])
+    caller_id, token_record = result
+    
+    # 4. Body validation (Pydantic already validated model, check extra fields)
     # Validate exactly one of role, feed, scanner, team_id
     selectors = sum(1 for x in [body.role, body.feed, body.scanner, body.team_id] if x)
     if selectors != 1:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role, feed, scanner, team_id required"})
     
-    # Call validate_request for ops token and idempotency key
-    cached = await validate_request(request, required_role=[Role.OPS], require_idempotency=True, require_body=True)
+    # 5. Idempotency key
+    idempotency_key = request.headers.get("Idempotency-Key")
+    if not idempotency_key:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+    valid, err = validate_idempotency_key(idempotency_key)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Check for repeat
+    cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
         return cached
     
-    # Store day for stale check
-    request.state.body_day = body.day
+    # 6. Stale time
+    body_day = body.day
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
     
-    # If team_id provided, validate team exists
+    # 7. State checks
     team_id = body.team_id
     if team_id:
         team = storage.get_team(team_id)
         if not team:
             raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
     else:
-        # For feed/scanner roles, team_id is not required
         team_id = None
     
     # Validate token not taken
@@ -274,22 +273,18 @@ async def create_token(request: Request, body: NewTokenRequest):
     response_content = {"token": {"team_id": team_id, "day": body.day}} if team_id else {"token": {"day": body.day}}
     
     # Record idempotency
-    if hasattr(request.state, 'idempotency_key'):
-        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    storage.record_idempotency(caller_id, idempotency_key, response_content)
     
     return response_content
 
 
 @app.post("/releases")
 async def create_release(request: Request, body: Release):
-    cached = await validate_request(request, required_role=[Role.FEED], require_idempotency=True, require_body=True)
-    if cached is not None:
-        return cached
+    # 1-3: Token, permission, path IDs (no path IDs for this endpoint)
+    result = await validate_request(request, required_role=[Role.FEED])
+    caller_id, token_record = result
     
-    # Store day for stale check
-    request.state.body_day = body.day
-    
-    # Body validation
+    # 4. Body validation (Pydantic already validated model, check extra fields)
     valid, err = validate_package(body.package)
     if not valid:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
@@ -299,36 +294,51 @@ async def create_release(request: Request, body: Release):
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
+    # 5. Idempotency key
+    idempotency_key = request.headers.get("Idempotency-Key")
+    if not idempotency_key:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+    valid, err = validate_idempotency_key(idempotency_key)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Check for repeat
+    cached = storage.check_idempotency(caller_id, idempotency_key)
+    if cached is not None:
+        return cached
+    
+    # 6. Stale time
+    body_day = body.day
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    
+    # 7. State checks
     # Check already released
     if storage.get_release(body.package, body.version):
         raise HTTPException(status_code=409, detail={"code": "already_released", "message": "release already exists"})
     
     # Update highest day
-    storage.set_highest_day(body.day)
+    storage.set_highest_day(body_day)
     
     release = Release(package=body.package, version=body.version, day=body.day)
     storage.add_release(release)
     
     response_content = {"release": release.model_dump()}
-    response = JSONResponse(status_code=201, content=response_content)
     
     # Record idempotency
-    if hasattr(request.state, 'idempotency_key'):
-        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    storage.record_idempotency(caller_id, idempotency_key, response_content)
     
-    return response
+    return JSONResponse(status_code=201, content=response_content)
 
 
 @app.post("/advisories")
 async def create_advisory(request: Request, body: Advisory):
-    cached = await validate_request(request, required_role=[Role.FEED], require_idempotency=True, require_body=True)
-    if cached is not None:
-        return cached
+    # 1-3: Token, permission, path IDs (no path IDs for this endpoint)
+    result = await validate_request(request, required_role=[Role.FEED])
+    caller_id, token_record = result
     
-    # Store day for stale check
-    request.state.body_day = body.day
-    
-    # Body validation
+    # 4. Body validation (Pydantic already validated model, check extra fields)
     valid, err = validate_id(body.advisory_id, "advisory_id")
     if not valid:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
@@ -356,12 +366,32 @@ async def create_advisory(request: Request, body: Advisory):
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
+    # 5. Idempotency key
+    idempotency_key = request.headers.get("Idempotency-Key")
+    if not idempotency_key:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+    valid, err = validate_idempotency_key(idempotency_key)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Check for repeat
+    cached = storage.check_idempotency(caller_id, idempotency_key)
+    if cached is not None:
+        return cached
+    
+    # 6. Stale time
+    body_day = body.day
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    
+    # 7. State checks
     # Check already exists
     if storage.get_advisory(body.advisory_id):
         raise HTTPException(status_code=409, detail={"code": "already_exists", "message": "advisory already exists"})
     
     # Update highest day
-    storage.set_highest_day(body.day)
+    storage.set_highest_day(body_day)
     
     advisory = Advisory(
         advisory_id=body.advisory_id,
@@ -377,36 +407,52 @@ async def create_advisory(request: Request, body: Advisory):
     storage.recompute_all_exposures()
     
     response_content = {"advisory": advisory.model_dump()}
-    response = JSONResponse(status_code=201, content=response_content)
     
     # Record idempotency
-    if hasattr(request.state, 'idempotency_key'):
-        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    storage.record_idempotency(caller_id, idempotency_key, response_content)
     
-    return response
+    return JSONResponse(status_code=201, content=response_content)
 
 
 @app.post("/advisories/{advisory_id}/exploited")
 async def mark_exploited(advisory_id: str, request: Request, body: dict):
-    # Validate: token, permission (feed), path IDs, body, repeated key, stale_time
-    cached = await validate_request(request, required_role=[Role.FEED], path_ids={"advisory_id": advisory_id}, require_idempotency=True, require_body=True)
-    if cached is not None:
-        return cached
+    # 1-3: Token, permission, path IDs
+    result = await validate_request(request, required_role=[Role.FEED], path_ids={"advisory_id": advisory_id})
+    caller_id, token_record = result
     
-    # Store day for stale check
+    # 4. Body validation
     if "day" not in body:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day required"})
     day = body["day"]
     if not isinstance(day, int) or day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be integer >= 0"})
-    request.state.body_day = day
     
+    # 5. Idempotency key
+    idempotency_key = request.headers.get("Idempotency-Key")
+    if not idempotency_key:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+    valid, err = validate_idempotency_key(idempotency_key)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Check for repeat
+    cached = storage.check_idempotency(caller_id, idempotency_key)
+    if cached is not None:
+        return cached
+    
+    # 6. Stale time
+    body_day = day
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    
+    # 7. State checks
     # Check advisory exists
     if not storage.get_advisory(advisory_id):
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
     
     # Update highest day
-    storage.set_highest_day(day)
+    storage.set_highest_day(body_day)
     
     if not storage.mark_advisory_exploited(advisory_id, day):
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
@@ -414,25 +460,23 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
     # Recompute exposures
     storage.recompute_all_exposures()
     
-    response_content = {}
+    # Return the updated advisory
+    advisory = storage.get_advisory(advisory_id)
+    response_content = {"advisory": advisory.model_dump()}
+    
     # Record idempotency
-    if hasattr(request.state, 'idempotency_key'):
-        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    storage.record_idempotency(caller_id, idempotency_key, response_content)
     
     return JSONResponse(status_code=200, content=response_content)
 
 
 @app.post("/deployments/{deployment_id}/scans")
 async def report_scan(deployment_id: str, request: Request, body: Scan):
-    # Validate: token, permission (scanner), path IDs, body, repeated key, stale_time
-    cached = await validate_request(request, required_role=[Role.SCANNER], path_ids={"deployment_id": deployment_id}, require_idempotency=True, require_body=True)
-    if cached is not None:
-        return cached
+    # 1-3: Token, permission, path IDs
+    result = await validate_request(request, required_role=[Role.SCANNER], path_ids={"deployment_id": deployment_id})
+    caller_id, token_record = result
     
-    # Store day for stale check
-    request.state.body_day = body.day
-    
-    # Validate day
+    # 4. Body validation (Pydantic already validated model, check extra fields)
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
@@ -454,13 +498,33 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
         if not storage.get_release(pkg_item.package, pkg_item.version):
             raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
-    # Check deployment exists
+    # 5. Idempotency key
+    idempotency_key = request.headers.get("Idempotency-Key")
+    if not idempotency_key:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+    valid, err = validate_idempotency_key(idempotency_key)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Check for repeat
+    cached = storage.check_idempotency(caller_id, idempotency_key)
+    if cached is not None:
+        return cached
+    
+    # 6. Stale time
+    body_day = body.day
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    
+    # 7. State checks
+    # Check deployment exists (done in path_ids validation but double-check)
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
     
     # Update highest day
-    storage.set_highest_day(body.day)
+    storage.set_highest_day(body_day)
     
     # Convert to internal format for storage
     packages_dict = {pkg_item.package: pkg_item.version for pkg_item in body.packages}
@@ -469,7 +533,12 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
     
     # Return deployment with updated packages and last_scan_day
     updated_dep = storage.get_deployment(deployment_id)
-    return {"deployment": updated_dep.model_dump()}
+    response_content = {"deployment": updated_dep.model_dump()}
+    
+    # Record idempotency
+    storage.record_idempotency(caller_id, idempotency_key, response_content)
+    
+    return JSONResponse(status_code=200, content=response_content)
 
 
 @app.post("/deployments/{deployment_id}/changes")
