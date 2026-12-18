@@ -33,7 +33,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 async def validation_exception_handler(request: Request, exc: ValidationError):
     return JSONResponse(
         status_code=422,
-        content=ErrorResponse.create("validation_failed", str(exc)).model_dump()
+        content=ErrorResponse.create("validation_failed", "validation failed").model_dump()
     )
 
 
