@@ -4,7 +4,7 @@ Stage coverage is completed only when each requirement has a passing test or mea
 
 Status legend: **PASS** — the row's command passed on the committed revision; **FAIL** — the row's command ran and failed; **BLOCKED** — the row's command could not be exercised because an earlier requirement in the same flow fails.
 
-Stage 1 — tested revision `6d086487f5ef3002c50d16a20d9ee7cdd311cd9a` (clean-copy archive of the committed tree). Earlier verdicts were recorded at `e0de60565cd6da400f9511c37951910fb29da7df`, `e5800a506a0df454697b9a1de93aa07071f9f28a`, `dd6a923de7682968039ae091b347d40a991b9edd`, `2b9354bf0166e9abb3f55a70e5db531a6ffe9321`, `1f8a5a41aac7e70f822c3a481466a9f82015c56f`, `f22c709c92c47337407f8ac3d932ff18db561932`, and `b09fc38f86045eb2f18255ae1d030be305cec700`; the row statuses below are the latest run, except where a row says BLOCKED (blocked by an earlier failing requirement).
+Stage 1 — tested revision `1213bdeb83342b0f36c1e56d236e535706223c5b` (Builder product commit; verified by Tester at HEAD). Earlier verdicts were recorded at `e0de60565cd6da400f9511c37951910fb29da7df`, `e5800a506a0df454697b9a1de93aa07071f9f28a`, `dd6a923de7682968039ae091b347d40a991b9edd`, `2b9354bf0166e9abb3f55a70e5db531a6ffe9321`, `1f8a5a41aac7e70f822c3a481466a9f82015c56f`, `f22c709c92c47337407f8ac3d932ff18db561932`, and `b09fc38f86045eb2f18255ae1d030be305cec700`; the row statuses below are the latest run, except where a row says BLOCKED (blocked by an earlier failing requirement).
 
 | Requirement | Test or measurement | Status |
 |---|---|---|
