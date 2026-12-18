@@ -47,10 +47,19 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content={"error": {"code": code, "message": message}}
     )
 
+import starlette.exceptions
+
 # NOTE: Do NOT add a separate starlette.exceptions.HTTPException handler.
 # FastAPI's HTTPException inherits from starlette's, so the handler above
 # catches both. Adding both causes double-handling and
 # "Response content longer than Content-Length" errors.
+
+@app.exception_handler(starlette.exceptions.HTTPException)
+async def starlette_http_exception_handler(request: Request, exc: starlette.exceptions.HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": "error", "message": str(exc.detail)}}
+    )
 
 @app.exception_handler(ValidationError)
 async def validation_exception_handler(request: Request, exc: ValidationError):
@@ -690,7 +699,7 @@ async def change_deployment(deployment_id: str, request: Request):
     
     # Apply the change
     from .models import DeploymentChange
-    change = DeploymentChange(day=body_day, criticality=criticality, windows=windows)
+    change = DeploymentChange(deployment_id=deployment_id, day=body_day, criticality=criticality, windows=windows)
     storage.apply_change(deployment_id, change)
     
     # Return updated deployment
