@@ -516,7 +516,12 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
 @app.post("/deployments/{deployment_id}/scans")
 async def report_scan(deployment_id: str, request: Request):
     # 1-3: Token, permission, path IDs
-    result = await validate_request(request, required_role=[Role.SCANNER], path_ids={"deployment_id": deployment_id})
+    result = await validate_request(
+        request, 
+        required_role=[Role.SCANNER], 
+        path_ids={"deployment_id": deployment_id},
+        check_existence={"deployment_id": storage.get_deployment}
+    )
     caller_id, token_record = result
     
     # 4. Body validation - parse manually to enforce check order
@@ -708,8 +713,13 @@ async def change_deployment(deployment_id: str, request: Request):
 
 @app.get("/deployments/{deployment_id}")
 async def get_deployment(deployment_id: str, request: Request):
-    # Validate: token, permission (ops or team), path IDs
-    cached = await validate_request(request, required_role=[Role.OPS, Role.TEAM], path_ids={"deployment_id": deployment_id})
+    # Validate: token, permission (ops or team), path IDs with existence check
+    cached = await validate_request(
+        request, 
+        required_role=[Role.OPS, Role.TEAM], 
+        path_ids={"deployment_id": deployment_id},
+        check_existence={"deployment_id": storage.get_deployment}
+    )
     if cached is not None:
         return cached
     
