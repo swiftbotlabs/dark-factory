@@ -13,7 +13,7 @@ State values: `open`, `building`, `review`, `done`.
 
 ## S1-A1 — Analyst plan policy and measurable baseline
 
-- **State:** review (C9 corrections verified on revision `35a3a6c583f72ca26d0a93650ab786dbe58e0a6c`; the required 180-day, 300-deployment, 600-advisory measurement completed with deterministic baseline/policy results and is awaiting the Tester's independent verdict)
+- **State:** done (Tester verdict PASS at revision `35a3a6c583f72ca26d0a93650ab786dbe58e0a6c`; Analyst revision `562e8bc46fe905a3bb3075237379dc56bf3b4ed6` with full-volume harness fix)
 - **Owner:** Analyst
 - **Requirements:** R1.3, R1.5–R1.8, R1.17–R1.20, R1.100–R1.111
 - **Files:** `stage-1/policy/**`, `stage-1/measurements/**`, `stage-1/tests/test_policy.py` (Analyst-owned tests only)
