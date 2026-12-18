@@ -543,15 +543,11 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
 
 @app.post("/deployments/{deployment_id}/changes")
 async def change_deployment(deployment_id: str, request: Request, body: DeploymentChange):
-    # Validate: token, permission (ops), path IDs, body, repeated key, stale_time
-    cached = await validate_request(request, required_role=[Role.OPS], path_ids={"deployment_id": deployment_id}, require_idempotency=True, require_body=True)
-    if cached is not None:
-        return cached
+    # 1-3: Token, permission, path IDs
+    result = await validate_request(request, required_role=[Role.OPS], path_ids={"deployment_id": deployment_id})
+    caller_id, token_record = result
     
-    # Store day for stale check
-    request.state.body_day = body.day
-    
-    # Validate day
+    # 4. Body validation (Pydantic already validated model, check extra fields)
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
@@ -565,20 +561,45 @@ async def change_deployment(deployment_id: str, request: Request, body: Deployme
             if w < 0 or w > 6:
                 raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be 0-6"})
     
+    # 5. Idempotency key
+    idempotency_key = request.headers.get("Idempotency-Key")
+    if not idempotency_key:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "missing idempotency key"})
+    valid, err = validate_idempotency_key(idempotency_key)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    
+    # Check for repeat
+    cached = storage.check_idempotency(caller_id, idempotency_key)
+    if cached is not None:
+        return cached
+    
+    # 6. Stale time
+    body_day = body.day
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    
+    # 7. State checks
     # Check deployment exists
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
     
     # Update highest day
-    storage.set_highest_day(body.day)
+    storage.set_highest_day(body_day)
     
     # Apply the change
     storage.apply_change(deployment_id, body)
     
     # Return updated deployment
     updated_dep = storage.get_deployment(deployment_id)
-    return {"deployment": updated_dep.model_dump()}
+    response_content = {"deployment": updated_dep.model_dump()}
+    
+    # Record idempotency
+    storage.record_idempotency(caller_id, idempotency_key, response_content)
+    
+    return JSONResponse(status_code=200, content=response_content)
 
 
 @app.get("/deployments/{deployment_id}")
