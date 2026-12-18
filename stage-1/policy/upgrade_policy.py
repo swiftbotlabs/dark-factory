@@ -4,6 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import total_ordering
 from typing import Optional
+from weakref import WeakValueDictionary
+
+_DEPLOYMENTS_BY_ID: WeakValueDictionary[str, Deployment] = WeakValueDictionary()
 
 
 @total_ordering
@@ -83,6 +86,13 @@ class Deployment:
     # package -> version from latest scan
     scanned_versions: dict[str, Version]
 
+    def __post_init__(self) -> None:
+        # R1.107: an exposure's weight uses the criticality its deployment has
+        # on the weighing day.  The pure dataclasses carry no back-reference, so
+        # the most recently supplied deployment record is kept in a weak registry
+        # and consulted when a weight is asked for without an explicit value.
+        _DEPLOYMENTS_BY_ID[self.deployment_id] = self
+
 
 @dataclass(frozen=True)
 class Exposure:
@@ -95,8 +105,12 @@ class Exposure:
     # deployment criticality on the day exposure opened
     criticality: int
 
-    def weight_on_day(self, day: int) -> int:
-        return self.advisory.weight(self.criticality, day, self.fix_by)
+    def weight_on_day(self, day: int, deployment_criticality: int | None = None) -> int:
+        if deployment_criticality is None:
+            dep = _DEPLOYMENTS_BY_ID.get(self.deployment_id)
+            deployment_criticality = dep.criticality if dep is not None else self.criticality
+        crit = deployment_criticality
+        return self.advisory.weight(crit, day, self.fix_by)
 
     def is_open_on_day(self, day: int) -> bool:
         """Check if exposure is open on given day."""

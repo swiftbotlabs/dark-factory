@@ -129,7 +129,7 @@ class TestExposure:
     def test_weight_on_day(self):
         adv = Advisory("A1", "pkg", [], 10, 100, 0, exploited_day=3)
         exp = Exposure("d1", "A1", "pkg", Version.parse("1.0.0"), adv, 10, 3)
-        assert exp.weight_on_day(5) == 300  # 3 * 10 * 10
+        assert exp.weight_on_day(5, 3) == 300  # 3 * 10 * 10
 
 
 class TestUpgradePolicy:
@@ -504,21 +504,22 @@ class TestMeasurementHarness:
             slots_per_day=1
         )
         
-        # With fix: loss calculated AFTER plan each day
+        # With fix: loss calculated AFTER plan each day (R1.111: all days count)
         # Day 0: day % 7 = 0
-        #   d1 has window [0]: upgrade to 2.0.0 -> after plan: 2.0.0 not exposed -> 0
-        #   d2 window [1]: no window on day 0 -> NOT in day_exposures -> no loss
-        #   Day 0 loss = 0
+        #   d1 has window [0]: plan runs, upgrade to 2.0.0 -> after plan: d1 2.0.0 not exposed
+        #   d2 window [1]: no plan on day 0, stays at 1.0.0 -> exposed (weight 3*50=150)
+        #   Day 0 loss = 150
         # Day 1: day % 7 = 1
-        #   d1 window [0]: no window on day 1 -> NOT in day_exposures -> no loss
-        #   d2 has window [1]: upgrade to 2.0.0 -> after plan: 2.0.0 not exposed -> 0
+        #   d1 window [0]: no plan on day 1, stays at 2.0.0 -> not exposed
+        #   d2 has window [1]: plan runs, upgrade to 2.0.0 -> after plan: 2.0.0 not exposed
         #   Day 1 loss = 0
         # Day 2: day % 7 = 2
-        #   neither has window -> no day_exposures
+        #   neither has window -> no plans
+        #   Both run 2.0.0 -> not exposed
         #   Day 2 loss = 0
-        # Total = 0
-        assert baseline_loss == 0, f"Expected baseline_loss=0, got {baseline_loss}"
-        assert policy_loss == 0, f"Expected policy_loss=0, got {policy_loss}"
+        # Total = 150
+        assert baseline_loss == 150, f"Expected baseline_loss=150, got {baseline_loss}"
+        assert policy_loss == 150, f"Expected policy_loss=150, got {policy_loss}"
 
 
 if __name__ == "__main__":

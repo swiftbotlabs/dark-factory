@@ -277,7 +277,10 @@ class MeasurementHarness:
                             break
                     if still_exposed:
                         # Both baseline and policy use the same post-plan state
-                        weight = exp.weight_on_day(day)
+                        # Use the deployment's criticality on the weighing day
+                        deploy = deployments_by_id.get(exp.deployment_id)
+                        dep_criticality = deploy.criticality if deploy else exp.criticality
+                        weight = exp.weight_on_day(day, dep_criticality)
                         baseline_loss += weight
                         policy_loss += weight
 
