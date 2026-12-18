@@ -13,7 +13,7 @@ State values: `open`, `building`, `review`, `done`.
 
 ## S1-A1 — Analyst plan policy and measurable baseline
 
-- **State:** review (C9 corrections committed; awaiting Tester re-verification)
+- **State:** done (C9 corrections independently verified on revision `35a3a6c583f72ca26d0a93650ab786dbe58e0a6c`)
 - **Owner:** Analyst
 - **Requirements:** R1.3, R1.5–R1.8, R1.17–R1.20, R1.100–R1.111
 - **Files:** `stage-1/policy/**`, `stage-1/measurements/**`, `stage-1/tests/test_policy.py` (Analyst-owned tests only)
