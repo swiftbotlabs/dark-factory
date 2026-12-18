@@ -265,7 +265,7 @@ async def create_token(request: Request):
     # Check for repeat
     cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 6. Stale time
     highest_day = storage.get_highest_day()
@@ -366,7 +366,7 @@ async def create_release(request: Request):
     cached = storage.check_idempotency(caller_id, idempotency_key)
     print(f"DEBUG: cached = {cached}")
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 6. Stale time
     print("DEBUG: checking stale time")
@@ -439,7 +439,7 @@ async def create_advisory(request: Request, body: Advisory):
     # Check for repeat
     cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 6. Stale time
     body_day = body.published_day
@@ -500,7 +500,7 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
     # Check for repeat
     cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 6. Stale time
     body_day = day
@@ -599,7 +599,7 @@ async def report_scan(deployment_id: str, request: Request):
     # Check for repeat
     cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 7. State checks
     dep = storage.get_deployment(deployment_id)
@@ -685,7 +685,7 @@ async def change_deployment(deployment_id: str, request: Request):
     # Check for repeat
     cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 6. Stale time
     highest_day = storage.get_highest_day()
