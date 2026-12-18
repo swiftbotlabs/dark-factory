@@ -425,7 +425,7 @@ async def create_advisory(request: Request, body: Advisory):
         return cached
     
     # 6. Stale time
-    body_day = body.day
+    body_day = body.published_day
     highest_day = storage.get_highest_day()
     if body_day < highest_day:
         raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
@@ -444,7 +444,7 @@ async def create_advisory(request: Request, body: Advisory):
         ranges=body.ranges,
         severity=body.severity,
         likelihood=body.likelihood,
-        day=body.day
+        published_day=body_day
     )
     storage.add_advisory(advisory)
     

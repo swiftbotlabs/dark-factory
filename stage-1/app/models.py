@@ -65,15 +65,22 @@ class AdvisoryRange(BaseModel):
 
 
 class Advisory(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+    model_config = ConfigDict(extra='forbid', populate_by_name=True)
     advisory_id: str
     package: str
     ranges: List[AdvisoryRange] = Field(min_length=1, max_length=10)
     severity: int = Field(ge=0, le=100)
     likelihood: int = Field(ge=0, le=1000)
-    day: int
-    exploited: bool = False
-    exploited_day: Optional[int] = None
+    published_day: int = Field(validation_alias='day', serialization_alias='published_day', ge=0)
+    exploited_day: Optional[int] = Field(default=None, serialization_alias='exploited_day')
+    exploited: bool = Field(default=False, exclude=True)
+
+    @field_validator('published_day', mode='before')
+    @classmethod
+    def validate_day(cls, v):
+        if not isinstance(v, int) or v < 0:
+            raise ValueError("day must be >= 0")
+        return v
 
 
 class ScanPackage(BaseModel):
