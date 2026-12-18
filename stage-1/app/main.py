@@ -761,6 +761,15 @@ async def get_exposures(deployment_id: str, request: Request, limit: int = 100, 
 
 @app.get("/advisories/{advisory_id}")
 async def get_advisory(advisory_id: str, request: Request):
+    # 1-3: Token, permission, path IDs
+    result = await validate_request(
+        request, 
+        required_role=[Role.OPS], 
+        path_ids={"advisory_id": advisory_id},
+        check_existence={"advisory_id": storage.get_advisory}
+    )
+    caller_id, token_record = result
+    
     adv = storage.get_advisory(advisory_id)
     if not adv:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
@@ -769,6 +778,10 @@ async def get_advisory(advisory_id: str, request: Request):
 
 @app.get("/summary")
 async def get_summary(request: Request):
+    # 1-3: Token, permission (only OPS)
+    result = await validate_request(request, required_role=[Role.OPS])
+    caller_id, token_record = result
+    
     summary = storage.compute_summary()
     return {"summary": summary.model_dump()}
 
