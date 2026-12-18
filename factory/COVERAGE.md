@@ -58,6 +58,8 @@ Stage 1 — tested revision `6d086487f5ef3002c50d16a20d9ee7cdd311cd9a` (clean-co
 | R1.48 | `stage-1/tester/test_contract.py::test_missing_and_unknown_tokens_are_401` | PASS |
 | R1.49 | `stage-1/tester/test_contract.py::test_missing_and_unknown_tokens_are_401` | PASS |
 | R1.50 | `stage-1/tester/test_contract.py::test_known_token_without_permission_is_403` | PASS |
+| R1.51 | `stage-1/tester/test_contract.py::test_known_token_without_permission_is_403` (feed role) | BLOCKED (row not yet exercised independently at revision `1213bde`; Builder/Tester to exercise) |
+| R1.52 | `stage-1/tester/test_contract.py::test_known_token_without_permission_is_403` (scanner role) | BLOCKED (row not yet exercised independently at revision `1213bde`; Builder/Tester to exercise) |
 | R1.53 | `stage-1/tester/test_contract.py::test_team_reads_own_deployment_and_ops_reads_all`, `::test_team_may_not_read_another_team_deployment` | FAIL |
 | R1.54 | `stage-1/tester/test_contract.py::test_only_ops_may_read_summary_and_advisory` | FAIL |
 | R1.55 | `stage-1/tester/test_contract.py::test_team_may_not_read_another_team_deployment` | FAIL |
