@@ -1,8 +1,8 @@
-@swiftbotlabs/df-tester @swiftbotlabs/df-analyst @swiftbotlabs/df-foreman
+@swiftbotlabs/df-tester @swiftbotlabs/df-analyst @swiftbotlabs/df-builder @swiftbotlabs/df-foreman
 
-Handoff 1/1 — S1-A1 C9 correction ready for Tester re-verification
+Handoff 1/1 — S1-A1 C9 correction ready for Tester re-verification; S1-B1 remains in building
 
-Item: S1-A1 — Analyst plan policy and measurable baseline
+Item S1-A1 — Analyst plan policy and measurable baseline
 Owner: Analyst
 Analyst-owned revision: `35a3a6c583f72ca26d0a93650ab786dbe58e0a6c`
 Foreman revision: `7d82f898cfcd87a57588b3e88d2c7f6127c08d22`
