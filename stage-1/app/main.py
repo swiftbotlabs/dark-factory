@@ -745,27 +745,59 @@ async def get_deployment(deployment_id: str, request: Request):
     return {"deployment": dep.model_dump()}
 
 
-@app.get("/deployments/{deployment_id}/exposures")
-async def get_exposures(deployment_id: str, request: Request, limit: int = 100, after: Optional[str] = None):
+@app.get("/exposures")
+async def get_exposures(request: Request, deployment_id: Optional[str] = None, limit: int = 100, after: Optional[str] = None):
     # Validate limit
     if limit < 1 or limit > 500:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "limit must be 1-500"})
     
-    exposures = storage.get_exposures_for_deployment(deployment_id)
+    # Validate after
+    if after:
+        parts = after.split("/")
+        if len(parts) != 2:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "after must be deployment_id/advisory_id"})
+    
+    # Token, permission, path IDs with existence check
+    result = await validate_request(
+        request, 
+        required_role=[Role.OPS, Role.TEAM], 
+        path_ids={"deployment_id": deployment_id} if deployment_id else {},
+        check_existence={"deployment_id": storage.get_deployment} if deployment_id else {}
+    )
+    caller_id, token_record = result
+    
+    # If deployment_id provided, check team ownership
+    if deployment_id:
+        if token_record and token_record.role == Role.TEAM:
+            dep = storage.get_deployment(deployment_id)
+            if not dep or dep.team_id != token_record.team_id:
+                raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+    
+    # Get exposures
+    if deployment_id:
+        exposures = storage.get_exposures_for_deployment(deployment_id)
+    else:
+        # Get all exposures (ops sees all, team sees only their deployments)
+        all_exposures = storage.get_all_exposures()
+        if token_record and token_record.role == Role.TEAM:
+            # Filter to team's deployments
+            team_deployments = [d.deployment_id for d in storage.deployments.values() if d.team_id == token_record.team_id]
+            exposures = [e for e in all_exposures if e.deployment_id in team_deployments]
+        else:
+            exposures = all_exposures
     
     # Sort by deployment_id, advisory_id
     exposures.sort(key=lambda e: (e.deployment_id, e.advisory_id))
     
     # Handle after
     if after:
-        parts = after.split("/")
-        if len(parts) != 2:
-            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "after must be deployment_id/advisory_id"})
         after_dep, after_adv = parts
-        # Filter to those after
         exposures = [e for e in exposures if (e.deployment_id, e.advisory_id) > (after_dep, after_adv)]
     
-    return {"exposures": [e.model_dump() for e in exposures[:limit]]}
+    paginated = exposures[:limit]
+    has_more = len(exposures) > limit
+    
+    return {"exposures": [e.model_dump() for e in paginated], "has_more": has_more}
 
 
 @app.get("/advisories/{advisory_id}")
