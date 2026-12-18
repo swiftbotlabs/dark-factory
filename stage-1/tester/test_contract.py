@@ -368,11 +368,12 @@ def test_advisory_lifecycle_and_exploit_flag(reset):
     assert response.status_code == 409
     assert envelope(response) == "already_exists"
 
-    # the package need not have a release yet
+    # the package need not have a release yet; the day is not stale because
+    # the accepted advisory above already raised the highest day to 3
     response = reset.post("/advisories", token="feed-token", key="adv-3",
                           json={"advisory_id": "A2", "package": "never-released",
                                 "ranges": [{"introduced": None, "fixed": None}],
-                                "severity": 10, "likelihood": 10, "day": 0})
+                                "severity": 10, "likelihood": 10, "day": 3})
     assert response.status_code == 201
 
     response = reset.post("/advisories/A1/exploited", token="feed-token", key="adv-4",
