@@ -9,6 +9,22 @@
 - **Fix:** Restore the versions after each day's plan as the next day's starting state and add a regression test proving an upgrade on one day affects loss on later days.
 - **Fixed by:** Analyst revision `1f8a5a41aac7e70f822c3a481466a9f82015c56f`; verified by Foreman with `python3 -m pytest -q stage-1/tests/test_policy.py` → `40 passed in 0.04s`.
 
+## C6 — S1-B1 committed revision still crashes on error responses and has no deployment-change storage operation
+
+- **Found by:** Foreman run of the committed service `a03e133c3d0e11d42a53f7ded838d72a606cc863` on a private port, plus review of the committed diff.
+- **Where:** `stage-1/app/main.py:22-48` (error handlers), `stage-1/app/main.py:452-461` and `stage-1/app/main.py:493-501` (scan/change calls), `stage-1/app/storage.py:245-257` (changes).
+- **Requirement:** R1.37 — “Errors are `{"error": {"code": "<code>", "message": "<text>"}}` with the status given in this document.”; R1.81 — “`POST /deployments/{deployment_id}/changes` ops `{"day": 20, "criticality": 5, "windows": [1, 4]}` `→ 200 {"deployment": {...}}`”.
+- **Defect:** The service log recorded 53 `RuntimeError: Response content longer than Content-Length` failures, so error responses reset the connection. The committed storage layer has no `apply_change` operation, while the handler calls it; a valid changes request therefore answers 500.
+- **Expected:** Every specified error status returns the error envelope with a live connection, and one durable storage operation applies a change from its day on and returns the deployment envelope.
+
+## C7 — S1-B1 committed revision does not implement the required check order or exposure/plan contract
+
+- **Found by:** Foreman review of revision `a03e133c3d0e11d42a53f7ded838d72a606cc863` against `factory/SPEC.md` and source `/work/kit/stage-1/spec.md`.
+- **Where:** `stage-1/app/main.py:60-152` (validation pipeline), `stage-1/app/main.py:206-218` (import), `stage-1/app/main.py:526-582` (exposure surfaces), `stage-1/app/main.py:563-701` (plan), `stage-1/app/storage.py:133-145` (idempotency).
+- **Requirement:** R1.41 — “A request is checked in this order, and the first failure is the response: the token, what the caller may do, the ids in the path, the body, a repeated key (§12), stale_time (§3), then the state the request needs.”; R1.71–R1.85; R1.99–R1.110; R1.112–R1.122.
+- **Defect:** The stale-day check runs before endpoints assign `request.state.body_day`, so stale requests are accepted; several endpoints skip token, permission, path and idempotency checks; the global exposure page, its fields and `has_more` are absent; the fix-by severity bands are not implemented; the plan duplicates the Analyst policy instead of using its interface; idempotency records no request fingerprint, so key reuse and refused-response repeats are not detected; import replaces live state without whole-document validation.
+- **Expected:** The specified check order is enforced at one pipeline, stale days are rejected without state change, exposure/plan/summary arithmetic follows source §9–§12, the plan calls `stage-1.policy.UpgradePolicy.select_upgrades`, and idempotency/import/reset are durable and atomic as required.
+
 ## C2 — S1-B1 server crashes on 422 error responses
 
 - **Found by:** Foreman run of the committed service `0b67eed4283f35e64f2e0959beb3bba97873ce57` (local uvicorn on a private port).
@@ -40,12 +56,3 @@
 - **Requirement:** R1.57 — “Ops gives the feed, the scanner or a team a new token. The body names exactly one of `role`, `feed` or `scanner`, and `team_id`; anything else is `422 validation_failed`.”; R1.56 — “`POST /tokens` ops `{"team_id": "t1", "token": "...", "day": 12}` `→ 200 {"token": {"team_id": "t1", "day": 12}}`”; R1.58 — “An unknown team is `404 not_found`.”; R1.59 — “A token that any caller holds or has held is `409 token_taken`.”; R1.41 and R1.112.
 - **Defect:** `NewTokenRequest.team_id` is a required field, so a body naming only `role` (`{"role": "feed", "token": "feed-2", "day": 0}`) fails request validation and returns `422 validation_failed` before the handler's exactly-one-selector logic ever runs; this contradicts recorded decision D1 (“accept exactly one selector from `role` … or `team_id`”). The endpoint never calls `validate_request`, so an ops token is not required (a caller without the ops token can mint tokens), the `Idempotency-Key` is not required (R1.112), and the replaced token is never echoed (the sample expects the new feed token to work immediately) nor recorded for `token_taken` after replacement.
 - **Expected:** With an ops token and an `Idempotency-Key`, `{"role": "feed", "token": "feed-2", "day": 0}` and `{"team_id": "t1", "token": "...", "day": 12}` each return `200 {"token": {"team_id": ..., "day": ...}}`; a body naming neither or both selectors, or carrying an extra field, is `422 validation_failed`; an unknown team is `404 not_found`; a token any caller holds or has held is `409 token_taken`.
-
-## C1 — S1-A1 quarter harness discarded carried-forward upgrades
-
-- **Found by:** Foreman review of revision `30ee5b5722ac22d66d3939958d95a632a570cdce`.
-- **Where:** `stage-1/measurements/harness.py:161-229`, especially lines 207-209.
-- **Requirement:** R1.111 — “A quarter's loss is the sum, over its days, of the weights of the exposures that hold once that day's plan has been carried out.”
-- **Defect:** The harness reconstructed `current_versions` from the original deployment scans on every simulated day. Upgrades carried out on an earlier day therefore vanished before the next day's loss was calculated, so the reported quarter loss did not represent the post-plan state carried forward.
-- **Fix:** Restore the versions after each day's plan as the next day's starting state and add a regression test proving an upgrade on one day affects loss on later days.
-- **Fixed by:** Analyst revision `1f8a5a41aac7e70f822c3a481466a9f82015c56f`; verified by Foreman with `python3 -m pytest -q stage-1/tests/test_policy.py` → `40 passed in 0.04s`.
