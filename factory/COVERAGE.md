@@ -13,7 +13,7 @@ Stage 1 — tested revision `e0de60565cd6da400f9511c37951910fb29da7df` (clean-co
 | R1.3 | `stage-1/qa/test_idempotency_transfer.py::test_concurrent_identical_requests_have_one_serial_result` | FAIL |
 | R1.4 | `stage-1/tester/test_contract.py::test_scan_replaces_packages_and_get_orders_them` | FAIL |
 | R1.5 | `stage-1/qa/test_exposures_plans.py::test_exposure_opens_closes_reopens_with_immutable_fix_by` | FAIL |
-| R1.6 | `stage-1/qa/test_exposures_plans.py::test_plan_obeys_window_release_slot_and_pair_limits`, `::test_plan_pair_duplicate_limit` | FAIL |
+| R1.6 | `stage-1/qa/test_exposures_plans.py::test_plan_obeys_window_release_slot_and_pair_limits`, `::test_plan_pair_duplicate_limit`; `stage-1/tester/test_analyst_contract.py::test_upgrade_must_be_newer_than_version_deployment_actually_runs` | FAIL (Analyst policy compares against the stale exposure version, not the version the deployment runs) |
 | R1.7 | `stage-1/qa/test_exposures_plans.py::test_plan_makes_fewer_than_slots_only_if_no_further_upgrade_closes` | FAIL |
 | R1.8 | `stage-1/qa/test_exposures_plans.py::test_exposure_opens_closes_reopens_with_immutable_fix_by` | FAIL |
 | R1.9 | `stage-1/qa/test_exposures_plans.py::test_summary_exact_risk_and_exploited_arithmetic` | FAIL |
@@ -25,7 +25,7 @@ Stage 1 — tested revision `e0de60565cd6da400f9511c37951910fb29da7df` (clean-co
 | R1.15 | `/work/bin/factory-check 1` — 3 GiB limit honoured by the check harness | PASS |
 | R1.16 | `/work/bin/factory-check 1` — first healthy response inside the 60 s budget | PASS |
 | R1.17 | `stage-1/qa/test_idempotency_transfer.py::test_concurrent_identical_requests_have_one_serial_result` (50 in flight) | FAIL |
-| R1.18 | `python3 -m stage-1.measurements.harness --quarters 5 --deployments 300 --advisories 600 --days 90 --slots 50 --seed 42` | PASS |
+| R1.18 | `python3 -m stage-1.measurements.harness --quarters 5 --deployments 300 --advisories 600 --days 90 --slots 50 --seed 42`; independent 180-day/300-deployment/600-advisory run and volume inspection | FAIL (evidence exercises 90 days and at most 5 packages per deployment, not the stated 180-day/30-package volume; the 180-day simulation took 1.382 s) |
 | R1.19 | Per-request timing in the tester/qa suites (1 s; 10 s for `/_test/reset` and `/_test/import`) | FAIL (requests exceed the budget: `qa/test_idempotency_transfer.py` reset/import calls fail) |
 | R1.20 | `/work/bin/factory-check 1` — runtime network has no route out | PASS |
 | R1.21 | Kill -9 restart hard check | BLOCKED (service fails R1.78/R1.94 before state can be compared) |
@@ -95,7 +95,7 @@ Stage 1 — tested revision `e0de60565cd6da400f9511c37951910fb29da7df` (clean-co
 | R1.108 | `stage-1/qa/test_exposures_plans.py::test_summary_exact_risk_and_exploited_arithmetic` | FAIL |
 | R1.109 | `stage-1/qa/test_exposures_plans.py::test_summary_exact_risk_and_exploited_arithmetic` | FAIL |
 | R1.110 | `stage-1/qa/test_exposures_plans.py::test_summary_exact_risk_and_exploited_arithmetic` | FAIL |
-| R1.111 | `python3 -m stage-1.measurements.harness --quarters 5 --deployments 300 --advisories 600 --days 90 --slots 50 --seed 42` and `stage-1/tests/test_policy.py` | PASS |
+| R1.111 | `python3 -m stage-1.measurements.harness --quarters 5 --deployments 300 --advisories 600 --days 90 --slots 50 --seed 42` and `stage-1/tests/test_policy.py`; `stage-1/tester/test_analyst_contract.py::test_quarter_loss_counts_open_exposure_on_non_window_day` | FAIL (loss omits still-open exposures on non-window days) |
 | R1.112 | `stage-1/qa/test_contract.py::test_mutation_requires_idempotency_key` | FAIL |
 | R1.113 | `stage-1/qa/test_lifecycle.py::test_token_rotation_preserves_caller_idempotency_keys` | FAIL |
 | R1.114 | `stage-1/qa/test_idempotency_transfer.py::test_idempotency_replays_success_and_refusal` | FAIL |

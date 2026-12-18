@@ -67,3 +67,15 @@
 - **Fix owner:** Builder
 - **Required fix:** implement one shared request-validation pipeline whose order is token, permission, path ids, body, repeated key, stale_time, then endpoint state; make every endpoint use it. Reject an unknown path id before body parsing, and enforce role/team visibility before exposing state. Also add the global `GET /exposures` page, the `{"deployment": {...}}` read envelope, the working scan/change handlers, and the idempotent replay/refusal/import behaviour.
 - **Fixed by:** pending Builder revision (still open at `2b9354bf0166e9abb3f55a70e5db531a6ffe9321`)
+
+## C9 — S1-A1 policy and quarter harness violate the version, loss, and fix-by rules
+
+- **Item:** S1-A1
+- **Found by:** Tester independent requirement-derived suite at revision `1f8a5a41aac7e70f822c3a481466a9f82015c56f`; Tester test commit `8909ecd250057692488e6b17d50df225917a4255`.
+- **Where:** `stage-1/policy/upgrade_policy.py` (`UpgradePolicy.select_upgrades`) and `stage-1/measurements/harness.py` (`generate_quarter`, `simulate_quarter`).
+- **Requirements:** R1.6 — “A plan upgrades only deployments whose windows include the plan's day, only packages the deployment runs, and only to a released version newer than the one it runs. It makes at most `slots` upgrades and at most one per deployment and package.”; R1.91 — “`fix_by = opened_day + 7` for `severity` 90 or more, `+ 30` for 70 to 89, `+ 90` for 40 to 69 and `+ 180` below 40.”; R1.111 — “A quarter's **loss** is the sum, over its days, of the weights of the exposures that hold once that day's plan has been carried out.”
+- **Defects:** The policy compares candidate releases with `Exposure.current_version`, so it can select a version older than the version the deployment currently runs; the harness randomly assigns fix-by offsets instead of the exact severity bands; and the harness skips every exposure on a deployment's non-window days, although quarter loss sums the weights of exposures that hold on every day after that day's plan.
+- **Evidence:** `python3 -m pytest tester/test_analyst_contract.py -q --tb=line` → `3 failed, 6 passed in 0.04s`. Failing assertions: `assert [Upgrade(... version=1.5.0)] == []` (R1.6); `assert 30 == 60` (R1.111); `assert 63 == (43 + 90)` (R1.91). `python3 -m pytest -q stage-1/tests/test_policy.py` still reports `40 passed`, but those shipped tests do not cover these required cases.
+- **Fix owner:** Analyst
+- **Required fix:** Compare upgrades to the deployment's latest scanned version, derive fix-by from opened day plus the exact severity band, and include still-open exposures on every quarter day (including non-window days) after the day's plan.
+- **Fixed by:** pending Analyst revision
