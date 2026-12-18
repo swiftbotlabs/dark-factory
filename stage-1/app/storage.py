@@ -236,10 +236,10 @@ class Storage:
         with self._lock:
             return self.scans.get(deployment_id)
 
-    def add_scan(self, scan: Scan):
+    def add_scan(self, deployment_id: str, scan: Scan):
         with self._lock:
-            self.scans[scan.deployment_id] = scan
-            self._recompute_exposures_for_deployment(scan.deployment_id)
+            self.scans[deployment_id] = scan
+            self._recompute_exposures_for_deployment(deployment_id)
             self._save()
 
     # --- Changes ---

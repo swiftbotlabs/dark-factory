@@ -388,12 +388,18 @@ async def create_advisory(request: Request, body: Advisory):
 
 @app.post("/advisories/{advisory_id}/exploited")
 async def mark_exploited(advisory_id: str, request: Request, body: dict):
-    # Validate body - should have day
+    # Validate: token, permission (feed), path IDs, body, repeated key, stale_time
+    cached = await validate_request(request, required_role=[Role.FEED], path_ids={"advisory_id": advisory_id}, require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Store day for stale check
     if "day" not in body:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day required"})
     day = body["day"]
     if not isinstance(day, int) or day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be integer >= 0"})
+    request.state.body_day = day
     
     # Check advisory exists
     if not storage.get_advisory(advisory_id):
@@ -408,7 +414,12 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
     # Recompute exposures
     storage.recompute_all_exposures()
     
-    return JSONResponse(status_code=200, content={})
+    response_content = {}
+    # Record idempotency
+    if hasattr(request.state, 'idempotency_key'):
+        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    
+    return JSONResponse(status_code=200, content=response_content)
 
 
 @app.post("/deployments/{deployment_id}/scans")
@@ -562,11 +573,19 @@ async def get_summary(request: Request):
 
 @app.post("/plans")
 async def create_plan(request: Request, body: PlanRequest):
-    # Validate body
+    # Validate: token, permission (ops), body, repeated key, stale_time
+    cached = await validate_request(request, required_role=[Role.OPS], require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Validate body fields
     if body.slots < 0 or body.slots > 1000:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "slots must be 0-1000"})
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    # Store day for stale check
+    request.state.body_day = body.day
     
     # Check if plan already exists for this day
     if storage.get_plan(body.day):
@@ -579,7 +598,12 @@ async def create_plan(request: Request, body: PlanRequest):
     plan = compute_plan(body.day, body.slots)
     storage.add_plan(plan)
     
-    return JSONResponse(status_code=201, content={"plan": plan.model_dump()})
+    response_content = {"plan": plan.model_dump()}
+    # Record idempotency
+    if hasattr(request.state, 'idempotency_key'):
+        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    
+    return JSONResponse(status_code=201, content=response_content)
 
 
 def compute_plan(day: int, slots: int) -> Plan:
