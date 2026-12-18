@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, ConfigDict
 from typing import Optional, List, Dict, Any
 from enum import Enum
 import json
@@ -20,15 +20,25 @@ class TokenRecord(BaseModel):
 
 
 class Team(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     team_id: str
     token: str
 
 
 class Deployment(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     deployment_id: str
     team_id: str
     criticality: int = Field(ge=1, le=5)
     windows: List[int] = Field(min_length=1)
+
+    @field_validator("deployment_id")
+    @classmethod
+    def validate_deployment_id(cls, v):
+        import re
+        if not re.match(r'^[A-Za-z0-9_.:-]{1,64}$', v):
+            raise ValueError("deployment_id format invalid")
+        return v
 
     @field_validator("windows")
     @classmethod
@@ -42,17 +52,20 @@ class Deployment(BaseModel):
 
 
 class Release(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     package: str
     version: str
     day: int
 
 
 class AdvisoryRange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     introduced: Optional[str] = None
     fixed: Optional[str] = None
 
 
 class Advisory(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     advisory_id: str
     package: str
     ranges: List[AdvisoryRange] = Field(min_length=1, max_length=10)
@@ -64,39 +77,46 @@ class Advisory(BaseModel):
 
 
 class ScanPackage(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     package: str
     version: str
 
 
 class Scan(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     packages: List[ScanPackage]
     day: int
 
 
 class DeploymentChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     day: int
     criticality: Optional[int] = Field(default=None, ge=1, le=5)
     windows: Optional[List[int]] = None
 
 
 class PlanRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     day: int
     slots: int = Field(ge=0, le=1000)
 
 
 class PlanUpgrade(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     deployment_id: str
     package: str
     version: str
 
 
 class Plan(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     day: int
     slots: int
     upgrades: List[PlanUpgrade]
 
 
 class Exposure(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     deployment_id: str
     advisory_id: str
     package: str
@@ -106,6 +126,7 @@ class Exposure(BaseModel):
 
 
 class Summary(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     day: int
     open_exposures: int
     overdue: int
@@ -114,6 +135,7 @@ class Summary(BaseModel):
 
 
 class ResetBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     teams: List[Team]
     deployments: List[Deployment]
     feed_token: str
@@ -122,6 +144,7 @@ class ResetBody(BaseModel):
 
 
 class NewTokenRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     token: str
     day: int
     role: Optional[Role] = None

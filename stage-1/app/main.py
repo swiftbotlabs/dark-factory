@@ -1,7 +1,8 @@
 from fastapi import FastAPI, Request, Header, HTTPException, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from typing import Optional, List, Dict, Any
 import json
 
@@ -45,6 +46,15 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     return JSONResponse(
         status_code=exc.status_code,
         content={"error": {"code": code, "message": message}}
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def starlette_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    # Convert to our error format
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": "error", "message": str(exc.detail)}}
     )
 
 
