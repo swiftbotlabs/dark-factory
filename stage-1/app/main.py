@@ -133,7 +133,7 @@ async def validate_idempotency_and_stale(request: Request, caller_id: str, body_
         cached = storage.check_idempotency(caller_id, idempotency_key)
         if cached is not None:
             # Return cached response with original status code
-            return cached
+            return JSONResponse(status_code=cached["status_code"], content=cached["body"])
         
         # Store key for later recording (we'll record after successful processing)
         request.state.idempotency_key = idempotency_key
@@ -350,7 +350,7 @@ async def create_release(request: Request):
     # Check for repeat
     cached = storage.check_idempotency(caller_id, idempotency_key)
     if cached is not None:
-        return cached
+        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
     # 6. Stale time
     highest_day = storage.get_highest_day()
@@ -369,8 +369,8 @@ async def create_release(request: Request):
     
     response_content = {"release": release.model_dump()}
     
-    # Record idempotency
-    storage.record_idempotency(caller_id, idempotency_key, response_content)
+    # Record idempotency with status code 201
+    storage.record_idempotency(caller_id, idempotency_key, response_content, 201)
     
     return JSONResponse(status_code=201, content=response_content)
 
