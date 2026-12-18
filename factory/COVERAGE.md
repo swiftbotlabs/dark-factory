@@ -4,7 +4,7 @@ Stage coverage is completed only when each requirement has a passing test or mea
 
 Status legend: **PASS** — the row's command passed on the committed revision; **FAIL** — the row's command ran and failed; **BLOCKED** — the row's command could not be exercised because an earlier requirement in the same flow fails.
 
-Stage 1 — tested revision `e5800a506a0df454697b9a1de93aa07071f9f28a` (clean-copy archive; product code byte-identical to `dd6a923de7682968039ae091b347d40a991b9edd` and `93c86670cc15a3b276a1ec6914873d35d7fc812c` for `stage-1/app`).
+Stage 1 — tested revision `e0de60565cd6da400f9511c37951910fb29da7df` (clean-copy archive of the committed tree; `stage-1/app` differs from `e5800a506a0df454697b9a1de93aa07071f9f28a` only by the check-order pipeline for `/deployments/{id}` and `/deployments/{id}/scans`). Earlier verdicts in this file were recorded at `e5800a506a0df454697b9a1de93aa07071f9f28a` and `dd6a923de7682968039ae091b347d40a991b9edd`; the row statuses below are the latest run, except where a row says BLOCKED (blocked by an earlier failing requirement).
 
 | Requirement | Test or measurement | Status |
 |---|---|---|
