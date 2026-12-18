@@ -81,6 +81,13 @@ class Advisory(BaseModel):
         if not isinstance(v, int) or v < 0:
             raise ValueError("day must be >= 0")
         return v
+    
+    @field_validator('exploited_day', mode='before')
+    @classmethod
+    def validate_exploited_day(cls, v):
+        if v is not None and (not isinstance(v, int) or v < 0):
+            raise ValueError("exploited_day must be >= 0")
+        return v
 
 
 class ScanPackage(BaseModel):

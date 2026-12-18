@@ -408,7 +408,7 @@ async def create_advisory(request: Request, body: Advisory):
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "severity must be 0-100"})
     if body.likelihood < 0 or body.likelihood > 1000:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "likelihood must be 0-1000"})
-    if body.day < 0:
+    if body.published_day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
     # 5. Idempotency key
