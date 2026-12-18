@@ -80,7 +80,7 @@
 - **Evidence:** `python3 -m pytest tester/test_analyst_contract.py -q --tb=line` → `5 failed, 6 passed in 0.05s`. Failing assertions: `assert [Upgrade(... version=1.5.0)] == []` (R1.6 stale exposure version); `assert [Upgrade(... version=2.0.0)] == []` (R1.6 release day); `assert 10 == 50` (R1.107 criticality on weighing day); `assert 30 == 60` (R1.111); `assert 63 == (43 + 90)` (R1.91). `python3 -m pytest -q stage-1/tests/test_policy.py` still reports `40 passed`, but those shipped tests do not cover these required cases.
 - **Fix owner:** Analyst
 - **Required fix:** Compare upgrades to the deployment's latest scanned version, derive fix-by from opened day plus the exact severity band, and include still-open exposures on every quarter day (including non-window days) after the day's plan.
-- **Fixed by:** pending Analyst revision
+- **Fixed by:** policy revision `6d086487f5ef3002c50d16a20d9ee7cdd311cd9a` (latest scanned version and weighing-day criticality) and harness revision `7b04eb01c1b718d5a0197e383eb56a00939920ee` (exact severity fix-by bands and non-window exposure days); pending Tester re-verification.
 
 ## C10 — S1-B1 handoff revision does not contain the claimed Builder fixes
 
