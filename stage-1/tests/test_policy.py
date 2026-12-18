@@ -290,6 +290,38 @@ class TestUpgradePolicy:
 
         assert self.policy.select_upgrades(plan) == []
 
+    def test_stale_exposure_version_cannot_select_older_release(self):
+        """R1.6: compare against the version the deployment actually runs."""
+        deploy = Deployment(
+            "d1", "t1", 3, [0], {"pkg": Version.parse("2.0.0")}
+        )
+        adv = Advisory(
+            "A1",
+            "pkg",
+            [Range(Version.parse("1.0.0"), Version.parse("1.2.0"))],
+            50,
+            100,
+            0,
+        )
+        releases = [Release("pkg", Version.parse("1.5.0"), 0)]
+        exp = Exposure(
+            "d1", "A1", "pkg", Version.parse("1.0.0"), adv, 10, 3
+        )
+
+        plan = PlanInput(
+            day=7,
+            slots=1,
+            deployments=[deploy],
+            advisories=[adv],
+            releases=releases,
+            exposures=[exp],
+        )
+
+        # Deployment runs 2.0.0; exposure's stale version is 1.0.0.
+        # Release 1.5.0 is > 1.0.0 (exposure's version) but < 2.0.0 (actual).
+        # Must NOT select an upgrade because the candidate must be > the actual version.
+        assert self.policy.select_upgrades(plan) == []
+
     def test_ignores_exposure_not_closed_by_any_release(self):
         deploy = Deployment("d1", "t1", 3, [0], {"pkg": Version.parse("1.0.0")})
         adv = Advisory("A1", "pkg", [Range(Version.parse("1.0.0"), Version.parse("3.0.0"))], 50, 100, 0)

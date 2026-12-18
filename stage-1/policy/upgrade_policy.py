@@ -233,11 +233,20 @@ class UpgradePolicy:
             if key in used_deployment_package:
                 continue
 
-            # Find the oldest released version newer than current that lies outside every range
-            current_ver = exp.current_version
+            # Find the oldest released version newer than the version the
+            # deployment actually runs that lies outside every range (R1.6).
+            # The exposure's current_version may be stale, so it must not be
+            # used as the comparison point or for choosing the target release.
+            deploy = deployments_by_id.get(exp.deployment_id)
+            if deploy is None or exp.package not in deploy.scanned_versions:
+                continue
+            current_ver = deploy.scanned_versions[exp.package]
             advisory = exp.advisory
             pkg_releases = releases_by_package.get(advisory.package, [])
-            newer_releases = [r for r in pkg_releases if r.version > current_ver]
+            newer_releases = [
+                r for r in pkg_releases
+                if r.day <= day and r.version > current_ver
+            ]
 
             chosen_version: Optional[Version] = None
             for rel in newer_releases:
