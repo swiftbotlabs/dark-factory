@@ -231,7 +231,7 @@ async def create_token(request: Request):
     # 4. Body validation - parse manually to enforce check order
     body_dict = await request.json()
     
-    # Check for extra fields
+    # Check for extra fields - exact field set validation
     allowed_fields = {"token", "day", "role", "feed", "scanner", "team_id"}
     if not set(body_dict.keys()).issubset(allowed_fields):
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid token body"})
@@ -251,6 +251,7 @@ async def create_token(request: Request):
     
     # Validate exactly one of role, feed, scanner, team_id
     selectors = sum(1 for x in [role, feed, scanner, team_id] if x)
+
     if selectors != 1:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role, feed, scanner, team_id required"})
     
