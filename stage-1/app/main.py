@@ -451,7 +451,7 @@ async def create_advisory(request: Request, body: Advisory):
     # Recompute exposures for all deployments that have scans
     storage.recompute_all_exposures()
     
-    response_content = {"advisory": advisory.model_dump()}
+    response_content = {"advisory": advisory.model_dump(by_alias=True)}
     
     # Record idempotency
     storage.record_idempotency(caller_id, idempotency_key, response_content)
