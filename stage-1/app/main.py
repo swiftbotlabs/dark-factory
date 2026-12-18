@@ -195,7 +195,7 @@ async def reset(request: Request, body: ResetBody):
     storage.add_token(body.scanner_token, Role.SCANNER, None, 0)
     storage.add_token(body.ops_token, Role.OPS, None, 0)
     
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 @app.get("/_test/export")
