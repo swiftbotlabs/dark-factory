@@ -261,6 +261,13 @@ async def create_token(request: Request, body: NewTokenRequest):
 
 @app.post("/releases")
 async def create_release(request: Request, body: Release):
+    cached = await validate_request(request, required_role=[Role.FEED], require_idempotency=True, require_body=True)
+    if cached is not None:
+        return cached
+    
+    # Store day for stale check
+    request.state.body_day = body.day
+    
     # Body validation
     valid, err = validate_package(body.package)
     if not valid:
@@ -281,7 +288,14 @@ async def create_release(request: Request, body: Release):
     release = Release(package=body.package, version=body.version, day=body.day)
     storage.add_release(release)
     
-    return JSONResponse(status_code=201, content={"release": release.model_dump()})
+    response_content = {"release": release.model_dump()}
+    response = JSONResponse(status_code=201, content=response_content)
+    
+    # Record idempotency
+    if hasattr(request.state, 'idempotency_key'):
+        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    
+    return response
 
 
 @app.post("/advisories")
@@ -415,9 +429,23 @@ async def change_deployment(deployment_id: str, request: Request, body: Deployme
 
 @app.get("/deployments/{deployment_id}")
 async def get_deployment(deployment_id: str, request: Request):
+    # Validate: token, permission (ops or team), path IDs
+    cached = await validate_request(request, required_role=[Role.OPS, Role.TEAM], path_ids={"deployment_id": deployment_id})
+    if cached is not None:
+        return cached
+    
+    token_record = storage.get_token_record(request.headers.get("Authorization", "")[7:]) if request.headers.get("Authorization") else None
+    caller_id = storage.get_caller_id(token_record.token) if token_record else None
+    
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+    
+    # For team callers, check ownership (R1.55)
+    if token_record and token_record.role == Role.TEAM:
+        if dep.team_id != token_record.team_id:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+    
     return {"deployment": dep.model_dump()}
 
 
