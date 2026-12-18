@@ -671,20 +671,22 @@ async def get_summary(request: Request):
 
 @app.post("/plans")
 async def create_plan(request: Request, body: PlanRequest):
-    # Validate: token, permission (ops), body, repeated key, stale_time
-    cached = await validate_request(request, required_role=[Role.OPS], require_idempotency=True, require_body=True)
-    if cached is not None:
-        return cached
+    # 1-3: Token, permission, path IDs (no path IDs for plans)
+    result = await validate_request(request, required_role=[Role.OPS])
+    caller_id, token_record = result
     
-    # Validate body fields
+    # 4. Body validation
     if body.slots < 0 or body.slots > 1000:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "slots must be 0-1000"})
     if body.day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
-    # Store day for stale check
-    request.state.body_day = body.day
+    # 5. Idempotency key and 6. Stale time
+    cached = await validate_idempotency_and_stale(request, caller_id, body.day, require_idempotency=True)
+    if cached is not None:
+        return cached
     
+    # 7. State checks
     # Check if plan already exists for this day
     if storage.get_plan(body.day):
         raise HTTPException(status_code=409, detail={"code": "already_planned", "message": "plan already exists for this day"})
@@ -698,8 +700,7 @@ async def create_plan(request: Request, body: PlanRequest):
     
     response_content = {"plan": plan.model_dump()}
     # Record idempotency
-    if hasattr(request.state, 'idempotency_key'):
-        storage.record_idempotency(request.state.caller_id, request.state.idempotency_key, response_content)
+    storage.record_idempotency(caller_id, request.state.idempotency_key, response_content)
     
     return JSONResponse(status_code=201, content=response_content)
 
