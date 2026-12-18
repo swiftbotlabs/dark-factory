@@ -77,8 +77,8 @@ class MeasurementHarness:
             team = self.rng.choice(teams)
             criticality = self.rng.randint(1, 5)
             windows = self.rng.sample(range(7), self.rng.randint(1, 3))
-            # Assign random packages to deployment
-            deploy_packages = self.rng.sample(packages, self.rng.randint(1, min(5, num_packages)))
+            # Assign random packages to deployment (up to 30 per R1.18)
+            deploy_packages = self.rng.sample(packages, self.rng.randint(1, min(30, num_packages)))
             scanned_versions = {}
             for pkg in deploy_packages:
                 pkg_releases = [r for r in releases if r.package == pkg]
