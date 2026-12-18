@@ -214,14 +214,34 @@ async def import_state(request: Request):
 
 
 @app.post("/tokens")
-async def create_token(request: Request, body: NewTokenRequest):
+async def create_token(request: Request):
     # 1-3: Token, permission, path IDs (no path IDs for this endpoint)
     result = await validate_request(request, required_role=[Role.OPS])
     caller_id, token_record = result
     
-    # 4. Body validation (Pydantic already validated model, check extra fields)
+    # 4. Body validation - parse manually to enforce check order
+    body_dict = await request.json()
+    
+    # Check for extra fields
+    allowed_fields = {"token", "day", "role", "feed", "scanner", "team_id"}
+    if not set(body_dict.keys()).issubset(allowed_fields):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid token body"})
+    
+    # Validate required fields
+    token = body_dict.get("token")
+    body_day = body_dict.get("day")
+    role = body_dict.get("role")
+    feed = body_dict.get("feed")
+    scanner = body_dict.get("scanner")
+    team_id = body_dict.get("team_id")
+    
+    if not isinstance(token, str) or not token:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "token required"})
+    if not isinstance(body_day, int) or body_day < 0:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
     # Validate exactly one of role, feed, scanner, team_id
-    selectors = sum(1 for x in [body.role, body.feed, body.scanner, body.team_id] if x)
+    selectors = sum(1 for x in [role, feed, scanner, team_id] if x)
     if selectors != 1:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role, feed, scanner, team_id required"})
     
@@ -239,49 +259,47 @@ async def create_token(request: Request, body: NewTokenRequest):
         return cached
     
     # 6. Stale time
-    body_day = body.day
     highest_day = storage.get_highest_day()
     if body_day < highest_day:
         raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
     
     # 7. State checks
-    team_id = body.team_id
     if team_id:
         team = storage.get_team(team_id)
         if not team:
             raise HTTPException(status_code=404, detail={"code": "not_found", "message": "team not found"})
-    else:
-        team_id = None
     
     # Validate token not taken
-    if body.token in storage.tokens:
+    if token in storage.tokens:
         raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token already taken"})
     
     # Determine role
-    if body.role:
-        role = body.role
-    elif body.feed:
-        role = Role.FEED
-    elif body.scanner:
-        role = Role.SCANNER
+    if role:
+        if not isinstance(role, str) or role not in [r.value for r in Role]:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
+        role_enum = Role(role)
+    elif feed is True:
+        role_enum = Role.FEED
+    elif scanner is True:
+        role_enum = Role.SCANNER
     else:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
     
     # Replace token
     if team_id:
         old_token = storage.get_team(team_id).token
-        if not storage.replace_token(old_token, body.token, role, team_id, body.day):
+        if not storage.replace_token(old_token, token, role_enum, team_id, body_day):
             raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token replacement failed"})
         
         # Update team token
         team = storage.get_team(team_id)
-        team.token = body.token
+        team.token = token
         storage._save()
     else:
         # For feed/scanner, just add new token
-        storage.add_token(body.token, role, None, body.day)
+        storage.add_token(token, role_enum, None, body_day)
     
-    response_content = {"token": {"team_id": team_id, "day": body.day}} if team_id else {"token": {"day": body.day}}
+    response_content = {"token": {"team_id": team_id, "day": body_day}} if team_id else {"token": {"day": body_day}}
     
     # Record idempotency
     storage.record_idempotency(caller_id, idempotency_key, response_content)
@@ -290,20 +308,36 @@ async def create_token(request: Request, body: NewTokenRequest):
 
 
 @app.post("/releases")
-async def create_release(request: Request, body: Release):
+async def create_release(request: Request):
     # 1-3: Token, permission, path IDs (no path IDs for this endpoint)
     result = await validate_request(request, required_role=[Role.FEED])
     caller_id, token_record = result
     
-    # 4. Body validation (Pydantic already validated model, check extra fields)
-    valid, err = validate_package(body.package)
-    if not valid:
-        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
-    valid, err = validate_version(body.version)
-    if not valid:
-        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
-    if body.day < 0:
+    # 4. Body validation - parse manually to enforce check order
+    body_dict = await request.json()
+    
+    # Check for extra fields
+    allowed_fields = {"package", "version", "day"}
+    if set(body_dict.keys()) != allowed_fields:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid release body"})
+    
+    package = body_dict.get("package")
+    version = body_dict.get("version")
+    body_day = body_dict.get("day")
+    
+    if not isinstance(package, str):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "package required"})
+    if not isinstance(version, str):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "version required"})
+    if not isinstance(body_day, int) or body_day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
+    
+    valid, err = validate_package(package)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
+    valid, err = validate_version(version)
+    if not valid:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
     
     # 5. Idempotency key
     idempotency_key = request.headers.get("Idempotency-Key")
@@ -319,20 +353,18 @@ async def create_release(request: Request, body: Release):
         return cached
     
     # 6. Stale time
-    body_day = body.day
     highest_day = storage.get_highest_day()
     if body_day < highest_day:
         raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
     
     # 7. State checks
-    # Check already released
-    if storage.get_release(body.package, body.version):
+    if storage.get_release(package, version):
         raise HTTPException(status_code=409, detail={"code": "already_released", "message": "release already exists"})
     
     # Update highest day
     storage.set_highest_day(body_day)
     
-    release = Release(package=body.package, version=body.version, day=body.day)
+    release = Release(package=package, version=version, day=body_day)
     storage.add_release(release)
     
     response_content = {"release": release.model_dump()}
@@ -482,31 +514,53 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
 
 
 @app.post("/deployments/{deployment_id}/scans")
-async def report_scan(deployment_id: str, request: Request, body: Scan):
+async def report_scan(deployment_id: str, request: Request):
     # 1-3: Token, permission, path IDs
     result = await validate_request(request, required_role=[Role.SCANNER], path_ids={"deployment_id": deployment_id})
     caller_id, token_record = result
     
-    # 4. Body validation (Pydantic already validated model, check extra fields)
-    if body.day < 0:
+    # 4. Body validation - parse manually to enforce check order
+    body_dict = await request.json()
+    
+    # Check for extra fields
+    allowed_fields = {"day", "packages"}
+    if set(body_dict.keys()) != allowed_fields:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid scan body"})
+    
+    # Validate day
+    body_day = body_dict.get("day")
+    if not isinstance(body_day, int) or body_day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
-    # Check for duplicate packages
+    # Validate packages
+    packages = body_dict.get("packages")
+    if not isinstance(packages, list):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "packages must be a list"})
+    
     seen_packages = set()
-    for pkg_item in body.packages:
-        if pkg_item.package in seen_packages:
-            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "package listed twice"})
-        seen_packages.add(pkg_item.package)
+    for pkg_item in packages:
+        if not isinstance(pkg_item, dict):
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "package must be an object"})
+        pkg_allowed = {"package", "version"}
+        if set(pkg_item.keys()) != pkg_allowed:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "package object has invalid fields"})
         
-        valid, err = validate_package(pkg_item.package)
+        package = pkg_item.get("package")
+        version = pkg_item.get("version")
+        
+        if package in seen_packages:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "package listed twice"})
+        seen_packages.add(package)
+        
+        valid, err = validate_package(package)
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
-        valid, err = validate_version(pkg_item.version)
+        valid, err = validate_version(version)
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
         
         # Check if release exists
-        if not storage.get_release(pkg_item.package, pkg_item.version):
+        if not storage.get_release(package, version):
             raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
     # 5. Idempotency key
@@ -523,13 +577,11 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
         return cached
     
     # 6. Stale time
-    body_day = body.day
     highest_day = storage.get_highest_day()
     if body_day < highest_day:
         raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
     
     # 7. State checks
-    # Check deployment exists (done in path_ids validation but double-check)
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
@@ -538,13 +590,23 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
     storage.set_highest_day(body_day)
     
     # Convert to internal format for storage
-    packages_dict = {pkg_item.package: pkg_item.version for pkg_item in body.packages}
-    scan = Scan(packages=packages_dict, day=body.day)
+    packages_dict = {pkg_item["package"]: pkg_item["version"] for pkg_item in packages}
+    scan = Scan(packages=packages_dict, day=body_day)
     storage.add_scan(deployment_id, scan)
     
     # Return deployment with updated packages and last_scan_day
     updated_dep = storage.get_deployment(deployment_id)
-    response_content = {"deployment": updated_dep.model_dump()}
+    scan_record = storage.get_scan(deployment_id)
+    response_content = {
+        "deployment": {
+            "deployment_id": updated_dep.deployment_id,
+            "team_id": updated_dep.team_id,
+            "criticality": updated_dep.criticality,
+            "windows": updated_dep.windows,
+            "packages": [{"package": k, "version": v} for k, v in scan_record.packages.items()],
+            "last_scan_day": scan_record.day
+        }
+    }
     
     # Record idempotency
     storage.record_idempotency(caller_id, idempotency_key, response_content)
@@ -553,23 +615,44 @@ async def report_scan(deployment_id: str, request: Request, body: Scan):
 
 
 @app.post("/deployments/{deployment_id}/changes")
-async def change_deployment(deployment_id: str, request: Request, body: DeploymentChange):
+async def change_deployment(deployment_id: str, request: Request):
     # 1-3: Token, permission, path IDs
     result = await validate_request(request, required_role=[Role.OPS], path_ids={"deployment_id": deployment_id})
     caller_id, token_record = result
     
-    # 4. Body validation (Pydantic already validated model, check extra fields)
-    if body.day < 0:
+    # 4. Body validation - parse manually to enforce check order
+    body_dict = await request.json()
+    
+    # Check for extra fields
+    allowed_fields = {"day", "criticality", "windows"}
+    if not set(body_dict.keys()).issubset(allowed_fields):
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid change body"})
+    
+    # Validate required fields
+    body_day = body_dict.get("day")
+    if not isinstance(body_day, int) or body_day < 0:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "day must be >= 0"})
     
+    # Must have at least one of criticality or windows
+    criticality = body_dict.get("criticality")
+    windows = body_dict.get("windows")
+    
+    if criticality is None and windows is None:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "at least one of criticality or windows required"})
+    
+    # Validate criticality if provided
+    if criticality is not None:
+        if not isinstance(criticality, int) or criticality < 1 or criticality > 5:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "criticality must be 1-5"})
+    
     # Validate windows if provided
-    if body.windows is not None:
-        if len(body.windows) < 1:
-            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be non-empty"})
-        if len(set(body.windows)) != len(body.windows):
+    if windows is not None:
+        if not isinstance(windows, list) or len(windows) < 1:
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be non-empty list"})
+        if len(set(windows)) != len(windows):
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be distinct"})
-        for w in body.windows:
-            if w < 0 or w > 6:
+        for w in windows:
+            if not isinstance(w, int) or w < 0 or w > 6:
                 raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "windows must be 0-6"})
     
     # 5. Idempotency key
@@ -586,13 +669,11 @@ async def change_deployment(deployment_id: str, request: Request, body: Deployme
         return cached
     
     # 6. Stale time
-    body_day = body.day
     highest_day = storage.get_highest_day()
     if body_day < highest_day:
         raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
     
     # 7. State checks
-    # Check deployment exists
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
@@ -601,11 +682,23 @@ async def change_deployment(deployment_id: str, request: Request, body: Deployme
     storage.set_highest_day(body_day)
     
     # Apply the change
-    storage.apply_change(deployment_id, body)
+    from .models import DeploymentChange
+    change = DeploymentChange(day=body_day, criticality=criticality, windows=windows)
+    storage.apply_change(deployment_id, change)
     
     # Return updated deployment
     updated_dep = storage.get_deployment(deployment_id)
-    response_content = {"deployment": updated_dep.model_dump()}
+    scan_record = storage.get_scan(deployment_id)
+    response_content = {
+        "deployment": {
+            "deployment_id": updated_dep.deployment_id,
+            "team_id": updated_dep.team_id,
+            "criticality": updated_dep.criticality,
+            "windows": updated_dep.windows,
+            "packages": [{"package": k, "version": v} for k, v in scan_record.packages.items()] if scan_record else [],
+            "last_scan_day": scan_record.day if scan_record else None
+        }
+    }
     
     # Record idempotency
     storage.record_idempotency(caller_id, idempotency_key, response_content)
