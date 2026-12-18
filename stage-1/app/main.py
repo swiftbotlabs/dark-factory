@@ -282,6 +282,8 @@ async def create_token(request: Request):
         role_enum = Role.FEED
     elif scanner is True:
         role_enum = Role.SCANNER
+    elif team_id is not None:
+        role_enum = Role.TEAM
     else:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
     
@@ -714,17 +716,13 @@ async def change_deployment(deployment_id: str, request: Request):
 @app.get("/deployments/{deployment_id}")
 async def get_deployment(deployment_id: str, request: Request):
     # Validate: token, permission (ops or team), path IDs with existence check
-    cached = await validate_request(
+    result = await validate_request(
         request, 
         required_role=[Role.OPS, Role.TEAM], 
         path_ids={"deployment_id": deployment_id},
         check_existence={"deployment_id": storage.get_deployment}
     )
-    if cached is not None:
-        return cached
-    
-    token_record = storage.get_token_record(request.headers.get("Authorization", "")[7:]) if request.headers.get("Authorization") else None
-    caller_id = storage.get_caller_id(token_record.token) if token_record else None
+    caller_id, token_record = result
     
     dep = storage.get_deployment(deployment_id)
     if not dep:

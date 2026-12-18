@@ -186,7 +186,9 @@ class UpgradePolicy:
             current_ver = actual_current_version
             advisory = exp.advisory
             pkg_releases = releases_by_package.get(advisory.package, [])
-            newer_releases = [r for r in pkg_releases if r.version > current_ver]
+            # Only consider releases that are already released by the plan's day
+            released_releases = [r for r in pkg_releases if r.day <= day]
+            newer_releases = [r for r in released_releases if r.version > current_ver]
             if not newer_releases:
                 continue
             # Check if any newer release closes the exposure (version outside all ranges)
