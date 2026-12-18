@@ -266,7 +266,9 @@ class Storage:
                 d.criticality = change.criticality
             if change.windows is not None:
                 d.windows = change.windows
-            self.changes.append(DeploymentChange(deployment_id=deployment_id, day=change.day, criticality=change.criticality, windows=change.windows))
+            # Store the change with deployment_id for history
+            from .models import DeploymentChange as DCModel
+            self.changes.append(DCModel(deployment_id=deployment_id, day=change.day, criticality=change.criticality, windows=change.windows))
             self._recompute_exposures_for_deployment(deployment_id)
             self._save()
 
