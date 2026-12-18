@@ -90,3 +90,15 @@
 - **Required fix:** Builder must commit the actual product changes under S1-B1 and quote that product commit's full id and path list. Tester must wait for that revision and must not issue a duplicate verdict for the superseded `1213bde` product revision.
 - **Fix owner:** Builder
 - **Fixed by:** pending Builder revision
+
+## C11 — S1-B1 revision `9076b4c` still rejects valid scans and changes and omits required surfaces
+
+- **Item:** S1-B1
+- **Found by:** Tester independent requirement-derived suite at product revision `9076b4ce4f7096ec94911befda7dd03a482b0098`.
+- **Where:** `stage-1/app/main.py` (`report_scan`, `change_deployment`, deployment/advisory/exposure/plan handlers) and `stage-1/app/models.py` (request and response models).
+- **Requirements:** R1.74 — “`POST /deployments/{deployment_id}/scans` scanner `{"day": 4, "packages": [{"package": "libz", "version": "1.0.0"}]}` `→ 200 {"deployment": {...}}`”; R1.78 — “`GET /deployments/{deployment_id}` team (own), ops `{"deployment": {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [0, 3], "packages": [{"package": "libz", "version": "1.0.0"}], "last_scan_day": 4}}`”; R1.81 — “`POST /deployments/{deployment_id}/changes` ops `{"day": 20, "criticality": 5, "windows": [1, 4]}` `→ 200 {"deployment": {...}}`”; R1.89–R1.98; R1.99–R1.110.
+- **Defect:** The build passes, but a valid scanner request is rejected (`422 validation_failed` or `409 unknown_release`), and a valid deployment change is rejected with `422 validation_failed`. `GET /deployments/{id}` does not return the required deployment envelope or source fields; `GET /exposures` is absent (404), so exposure ordering, paging, team isolation, overdue and fix-by behaviour cannot be exercised. Advisory output omits `published_day`/`exploited_day`; token selection, team isolation, `/summary` authorization, plan validation and policy integration, idempotency fingerprints/refused replays, and atomic export/import also remain non-conforming.
+- **Evidence:** `/work/bin/factory-check 1` → `build check: PASS: stage-1/ built from its Dockerfile and answered /health on a network with no route out in 8s (build included)`; `python3 -m pytest -q stage-1/tester` → `9 failed, 46 passed in 0.53s`; `python3 -m pytest -q stage-1/qa` → `21 failed, 37 passed in 7.02s`; `python3 -m pytest -q stage-1/tests` → `41 passed in 0.05s`; `/work/bin/sample-checks 1 http://127.0.0.1:18081` → `4 failed, 4 passed in 1.07s`.
+- **Fix owner:** Builder
+- **Required fix:** Restore the full S1-B1 public contract from the quoted requirements, including request validation and check order, exact response envelopes and source fields, exposure and plan services, idempotency fingerprints and durable replay, and atomic import/export/reset.
+- **Fixed by:** pending Builder revision
