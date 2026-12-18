@@ -13,7 +13,7 @@ State values: `open`, `building`, `review`, `done`.
 
 ## S1-A1 — Analyst plan policy and measurable baseline
 
-- **State:** done
+- **State:** building (reopened by catch C9: R1.6, R1.91 and R1.111 fail the first full Tester verdict, so the defect blocks Stage 1)
 - **Owner:** Analyst
 - **Requirements:** R1.3, R1.5–R1.8, R1.17–R1.20, R1.100–R1.111
 - **Files:** `stage-1/policy/**`, `stage-1/measurements/**`, `stage-1/tests/test_policy.py` (Analyst-owned tests only)
