@@ -359,13 +359,18 @@ async def create_release(request: Request):
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
     
     # Check for repeat
+    print("DEBUG: checking cached idempotency")
     cached = storage.check_idempotency(caller_id, idempotency_key)
+    print(f"DEBUG: cached = {cached}")
     if cached is not None:
-        return JSONResponse(status_code=cached["status_code"], content=cached["body"])
+        return cached
     
     # 6. Stale time
+    print("DEBUG: checking stale time")
     highest_day = storage.get_highest_day()
+    print(f"DEBUG: highest_day = {highest_day}, body_day = {body_day}")
     if body_day < highest_day:
+        print("DEBUG: stale time")
         raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
     
     # 7. State checks
@@ -551,6 +556,7 @@ async def report_scan(deployment_id: str, request: Request):
     # Validate packages
     packages = body_dict.get("packages")
     if not isinstance(packages, list):
+        print("DEBUG: packages not a list")
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "packages must be a list"})
     
     seen_packages = set()
@@ -576,7 +582,8 @@ async def report_scan(deployment_id: str, request: Request):
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
         
         # Check if release exists
-        if not storage.get_release(package, version):
+        rel = storage.get_release(package, version)
+        if not rel:
             raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
     # 5. Idempotency key
@@ -592,17 +599,11 @@ async def report_scan(deployment_id: str, request: Request):
     if cached is not None:
         return cached
     
-    # 6. Stale time
-    highest_day = storage.get_highest_day()
-    if body_day < highest_day:
-        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
-    
     # 7. State checks
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
     
-    # Update highest day
     storage.set_highest_day(body_day)
     
     # Convert to internal format for storage

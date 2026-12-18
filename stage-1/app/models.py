@@ -98,7 +98,7 @@ class ScanPackage(BaseModel):
 
 class Scan(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    packages: List[ScanPackage]
+    packages: Dict[str, str]
     day: int
 
 
