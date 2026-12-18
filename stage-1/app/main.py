@@ -559,7 +559,6 @@ async def report_scan(deployment_id: str, request: Request):
     # Validate packages
     packages = body_dict.get("packages")
     if not isinstance(packages, list):
-        print("DEBUG: packages not a list")
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "packages must be a list"})
     
     seen_packages = set()
