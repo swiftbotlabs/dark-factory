@@ -209,16 +209,18 @@ class MeasurementHarness:
         for day in range(quarter_days):
             # Determine open exposures for this day based on CURRENT versions
             # (before this day's plan)
-            day_exposures: list[Exposure] = []
+            # NOTE: Per R1.111, we must consider ALL open exposures on ALL days
+            # (including non-window days) for loss calculation.
+            # The plan only runs on window days, but loss is calculated every day.
+            day_exposures_for_plan: list[Exposure] = []
+            day_exposures_for_loss: list[Exposure] = []
+            
             for exp in exposures:
                 # Check if advisory is active on this day
                 if exp.advisory.day > day:
                     continue
-                # Check if deployment's window includes this day
                 deploy = deployments_by_id.get(exp.deployment_id)
                 if deploy is None:
-                    continue
-                if (day % 7) not in deploy.windows:
                     continue
                 # Check if deployment runs this package
                 if exp.package not in deploy.scanned_versions:
@@ -236,16 +238,20 @@ class MeasurementHarness:
                         break
                 if not exposed:
                     continue
-                day_exposures.append(exp)
+                # This exposure is open on this day - add to loss list
+                day_exposures_for_loss.append(exp)
+                # Also add to plan list ONLY if day is in deployment's windows
+                if (day % 7) in deploy.windows:
+                    day_exposures_for_plan.append(exp)
 
-            # Generate plan for this day using the baseline policy
+            # Generate plan for this day using the baseline policy (only on window days)
             plan_input = PlanInput(
                 day=day,
                 slots=slots_per_day,
                 deployments=deployments,
                 advisories=advisories,
                 releases=releases,
-                exposures=day_exposures,
+                exposures=day_exposures_for_plan,
             )
 
             upgrades = self.policy.select_upgrades(plan_input)
@@ -259,7 +265,8 @@ class MeasurementHarness:
             # Calculate BOTH baseline_loss and policy_loss for this day
             # AFTER the plan has been carried out
             # Per R1.111: "weights of the exposures that hold once that day's plan has been carried out"
-            for exp in day_exposures:
+            # This applies to ALL days, including non-window days
+            for exp in day_exposures_for_loss:
                 # Check if still exposed after plan (using updated versions)
                 deploy_ver = current_versions.get((exp.deployment_id, exp.package))
                 if deploy_ver is not None:
