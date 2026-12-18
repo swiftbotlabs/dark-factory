@@ -114,6 +114,13 @@ class PlanRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     day: int
     slots: int = Field(ge=0, le=1000)
+    
+    @field_validator('slots', 'day', mode='before')
+    @classmethod
+    def validate_int_type(cls, v):
+        if type(v) is not int:
+            raise ValueError("must be an integer")
+        return v
 
 
 class PlanUpgrade(BaseModel):
