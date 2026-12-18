@@ -310,7 +310,10 @@ async def create_token(request: Request):
         # For feed/scanner, just add new token
         storage.add_token(token, role_enum, None, body_day)
     
-    response_content = {"token": {"team_id": team_id, "day": body_day}} if team_id else {"token": {"day": body_day}}
+    if team_id:
+        response_content = {"token": {"team_id": team_id, "day": body_day}}
+    else:
+        response_content = {"token": {"role": role_enum.value, "day": body_day}}
     
     # Record idempotency
     storage.record_idempotency(caller_id, idempotency_key, response_content)
