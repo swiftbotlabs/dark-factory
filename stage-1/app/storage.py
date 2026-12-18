@@ -222,11 +222,14 @@ class Storage:
             self.advisories[advisory.advisory_id] = advisory
             self._save()
 
-    def mark_advisory_exploited(self, advisory_id: str, day: int) -> bool:
+    def mark_advisory_exploited(self, advisory_id: str, day: int) -> Optional[bool]:
+        """Returns True if newly exploited, False if already exploited, None if not found."""
         with self._lock:
             if advisory_id not in self.advisories:
-                return False
+                return None
             adv = self.advisories[advisory_id]
+            if adv.exploited:
+                return False
             adv.exploited = True
             adv.exploited_day = day
             self._save()

@@ -516,8 +516,11 @@ async def mark_exploited(advisory_id: str, request: Request, body: dict):
     # Update highest day
     storage.set_highest_day(body_day)
     
-    if not storage.mark_advisory_exploited(advisory_id, day):
+    result = storage.mark_advisory_exploited(advisory_id, day)
+    if result is None:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "advisory not found"})
+    if result is False:
+        raise HTTPException(status_code=409, detail={"code": "already_exploited", "message": "advisory already exploited"})
     
     # Recompute exposures
     storage.recompute_all_exposures()
@@ -582,11 +585,6 @@ async def report_scan(deployment_id: str, request: Request):
         valid, err = validate_version(version)
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
-        
-        # Check if release exists
-        rel = storage.get_release(package, version)
-        if not rel:
-            raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
     # 5. Idempotency key
     idempotency_key = request.headers.get("Idempotency-Key")
@@ -601,10 +599,23 @@ async def report_scan(deployment_id: str, request: Request):
     if cached is not None:
         return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
+    # 6. Stale time
+    highest_day = storage.get_highest_day()
+    if body_day < highest_day:
+        raise HTTPException(status_code=409, detail={"code": "stale_time", "message": "request day is stale"})
+    
     # 7. State checks
     dep = storage.get_deployment(deployment_id)
     if not dep:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
+    
+    # Check if release exists (part of state checks, after stale_time)
+    for pkg_item in packages:
+        package = pkg_item.get("package")
+        version = pkg_item.get("version")
+        rel = storage.get_release(package, version)
+        if not rel:
+            raise HTTPException(status_code=409, detail={"code": "unknown_release", "message": "package and version not released"})
     
     storage.set_highest_day(body_day)
     
@@ -745,7 +756,23 @@ async def get_deployment(deployment_id: str, request: Request):
         if dep.team_id != token_record.team_id:
             raise HTTPException(status_code=404, detail={"code": "not_found", "message": "deployment not found"})
     
-    return {"deployment": dep.model_dump()}
+    # Get scan info if available
+    scan_record = storage.get_scan(deployment_id)
+    if scan_record:
+        packages = [{"package": k, "version": v} for k, v in scan_record.packages.items()]
+        last_scan_day = scan_record.day
+    else:
+        packages = []
+        last_scan_day = None
+    
+    return {"deployment": {
+        "deployment_id": dep.deployment_id,
+        "team_id": dep.team_id,
+        "criticality": dep.criticality,
+        "windows": dep.windows,
+        "packages": packages,
+        "last_scan_day": last_scan_day
+    }}
 
 
 @app.get("/exposures")
