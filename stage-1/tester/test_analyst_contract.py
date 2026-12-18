@@ -57,6 +57,50 @@ def test_upgrade_must_be_newer_than_version_deployment_actually_runs():
     assert upgrades == []
 
 
+def test_upgrade_must_be_released_by_plan_day():
+    """R1.6: the target must already be released on the plan's day."""
+    current = Version.parse("1.0.0")
+    deployment = Deployment("d1", "t1", 3, [0], {"libz": current})
+    advisory = Advisory(
+        "A1",
+        "libz",
+        [Range(Version.parse("1.0.0"), Version.parse("2.0.0"))],
+        75,
+        120,
+        0,
+    )
+    exposure = Exposure(
+        "d1", "A1", "libz", current, advisory, 10, 3
+    )
+
+    upgrades = UpgradePolicy().select_upgrades(
+        PlanInput(
+            day=7,
+            slots=1,
+            deployments=[deployment],
+            advisories=[advisory],
+            releases=[Release("libz", Version.parse("2.0.0"), 8)],
+            exposures=[exposure],
+        )
+    )
+
+    assert upgrades == []
+
+
+def test_weight_uses_deployment_criticality_on_weighing_day():
+    """R1.107: weight uses the deployment's criticality on that day."""
+    advisory = Advisory("A1", "libz", [], 10, 120, 0)
+    exposure = Exposure(
+        "d1", "A1", "libz", Version.parse("1.0.0"), advisory, 20, 1
+    )
+    deployment = Deployment(
+        "d1", "t1", 5, [0], {"libz": Version.parse("1.0.0")}
+    )
+
+    assert deployment.criticality == 5
+    assert exposure.weight_on_day(5) == 50
+
+
 @pytest.mark.parametrize(
     ("criticality", "severity", "exploited_day", "day", "fix_by", "expected"),
     [
