@@ -74,12 +74,13 @@ async def validate_request(
     request: Request,
     required_role: Optional[List[Role]] = None,
     path_ids: Optional[Dict[str, str]] = None,
+    check_existence: Optional[Dict[str, callable]] = None,
 ):
     """
     Validates request in order (steps 1-3):
     1. Token
     2. Permission (role)
-    3. Path IDs (format only - existence is checked after idempotency/stale_time per R1.41)
+    3. Path IDs (format AND existence)
     Returns (caller_id, token_record) for later steps
     """
     # 1. Token (except health and _test endpoints)
@@ -104,12 +105,19 @@ async def validate_request(
         token_record = None
         caller_id = "test"
 
-    # 3. Path IDs (format validation only - existence checked in step 7 "state the request needs")
+    # 3. Path IDs (format AND existence validation)
     if path_ids:
         for param_name, param_value in path_ids.items():
+            # Format validation
             valid, err = validate_id(param_value, param_name)
             if not valid:
                 raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
+            
+            # Existence validation
+            if check_existence and param_name in check_existence:
+                getter = check_existence[param_name]
+                if not getter(param_value):
+                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
 
     return caller_id, token_record
 
@@ -281,8 +289,15 @@ async def create_token(request: Request):
         role_enum = Role(role)
     elif team_id is not None:
         role_enum = Role.TEAM
+    elif feed is not None or scanner is not None:
+        # Old boolean fields - reject per R1.57 (DECISIONS.md D1)
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "boolean feed/scanner not allowed"})
     else:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role (feed or scanner) or team_id required"})
+    
+    # Validate role is not ops (ops cannot be assigned to other callers)
+    if role_enum == Role.OPS:
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "cannot create ops token"})
     
     # Replace token
     if team_id:
