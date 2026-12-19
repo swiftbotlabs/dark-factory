@@ -22,25 +22,34 @@ from policy.upgrade_policy import (
     PlanInput,
     Range,
     Release,
+    Upgrade,
     UpgradePolicy,
     Version,
 )
 
 
-def test_upgrade_must_be_newer_than_version_deployment_actually_runs():
-    """R1.6: an upgrade must be newer than the version the deployment runs."""
+def test_upgrade_must_be_newer_than_version_deployment_actually_runs_not_stale_exposure():
+    """R1.6: the target must be newer than the version the deployment ACTUALLY runs,
+    not the (possibly stale) version recorded on the exposure.
+
+    The deployment runs 2.0.0, which lies inside the advisory range [2.0.0, 3.0.0),
+    so the exposure is open. The exposure's stale current_version is 1.0.0.
+    Release 1.5.0 is newer than the stale 1.0.0 but NOT newer than the running 2.0.0,
+    so it must NOT be selected. Release 3.5.0 is newer than 2.0.0 and outside every
+    range, so it is the only valid target.
+    """
     actual = Version.parse("2.0.0")
-    deployment = Deployment("d1", "t1", 3, [0], {"libz": actual})
+    deployment = Deployment("d1", "t1", 3, [0], {"pkg": actual})
     advisory = Advisory(
         "A1",
-        "libz",
-        [Range(Version.parse("1.0.0"), Version.parse("1.2.0"))],
-        75,
-        120,
+        "pkg",
+        [Range(Version.parse("2.0.0"), Version.parse("3.0.0"))],
+        50,
+        100,
         0,
     )
     stale_exposure = Exposure(
-        "d1", "A1", "libz", Version.parse("1.0.0"), advisory, 10, 3
+        "d1", "A1", "pkg", Version.parse("1.0.0"), advisory, 10, 3
     )
 
     upgrades = UpgradePolicy().select_upgrades(
@@ -49,12 +58,18 @@ def test_upgrade_must_be_newer_than_version_deployment_actually_runs():
             slots=1,
             deployments=[deployment],
             advisories=[advisory],
-            releases=[Release("libz", Version.parse("1.5.0"), 0)],
+            releases=[
+                Release("pkg", Version.parse("1.5.0"), 0),
+                Release("pkg", Version.parse("3.5.0"), 0),
+            ],
             exposures=[stale_exposure],
         )
     )
 
-    assert upgrades == []
+    assert upgrades == [
+        Upgrade("d1", "pkg", Version.parse("3.5.0"))
+    ], f"R1.6: expected only 3.5.0 (newer than running 2.0.0), got " \
+       f"{[(u.deployment_id, u.package, str(u.version)) for u in upgrades]}"
 
 
 def test_upgrade_must_be_released_by_plan_day():
