@@ -544,7 +544,8 @@ async def report_scan(deployment_id: str, request: Request):
     result = await validate_request(
         request, 
         required_role=[Role.SCANNER], 
-        path_ids={"deployment_id": deployment_id}
+        path_ids={"deployment_id": deployment_id},
+        check_existence={"deployment_id": storage.get_deployment}
     )
     caller_id, token_record = result
     
