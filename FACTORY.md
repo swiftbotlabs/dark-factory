@@ -1,7 +1,7 @@
 # FACTORY.md
 
 How our factory is built, how to stand it up for another problem, what it cost, how it catches bad work, and what
-went wrong in the run we submit. Every number below names the file it comes from, so a reader can recompute it.
+went wrong in the run we submit. Each section names the files its numbers come from, so a reader can recompute them.
 
 ## 1. The factory in one paragraph
 
@@ -30,12 +30,13 @@ Fallback model: when a model is out of quota or keeps failing, the governor serv
 fixed chain (section 7). In the submitted run this mattered: 2,496 of the Foreman's and Tester's calls were answered
 by `nvidia/nemotron-3.5-super-vl-120b-a12b` (section 9).
 
-Why these models. On 2026-12-14 we gave six NVIDIA-hosted open models the same 6.5k-token spec and one "write the
-module" tool call. Nemotron 3 Ultra answered cleanest, so it writes code. MiniMax M3.1 Flash was correct and quick on
-short turns, so it plans, tests and reviews. A different model family checks than builds, so review is not the
-builder grading itself. step-5-preview passed the short test but started writing tool calls as plain text at about
-60k tokens of context in a rehearsal and looped for 14 minutes; we dropped it. Kimi and GLM were too slow or
-overloaded on the free tier.
+Why these models. On 2026-12-14 we gave seven open models on the NVIDIA API the same 6.5k-token spec and one "write
+the module" tool call. Nemotron 3 Ultra wrote correct, concise code fastest (16 s), so it writes code. MiniMax M3.1
+Flash was correct and answered short turns in about a second, so it plans, tests and reviews. A different model
+family checks than builds, so review is not the builder grading itself. step-5-preview passed the short test, but in
+a rehearsal at about 60k tokens of context it started writing tool calls as plain text and re-read the same lines 15
+times in 14 minutes; we dropped it. Kimi K3.1, GLM 5.3 Flash and Mistral Large 4 were overloaded or took 155 to 250 s
+per call on the free tier.
 
 Why four seats and not three: the Exposure track has a scored objective (loss against a starting policy). A seat that
 owns "what can be measured" (the Analyst) keeps the objective from being an afterthought of the Builder's queue. The
@@ -99,10 +100,10 @@ The rules that carried the most weight:
 
 | Choice | Why | Cost we measured |
 |---|---|---|
-| One shared working tree for four seats | small models handled per-seat clones badly in rehearsal (lost commits, wrong paths) | seats committed each other's uncommitted edits (section 11) and one checkout orphaned three commits |
+| One shared working tree for four seats | every seat sees every commit at once and nobody merges; the build check clones from it | seats committed each other's uncommitted edits (section 11) and one checkout orphaned three commits |
 | Requirements numbered and quoted in `factory/SPEC.md` | handoffs can quote exact text instead of "see R4"; review compares code to the sentence | the Foreman's first pass at stage 1 took 8 minutes and produced 122 requirements (`R1.1` to `R1.122`) |
 | Tester writes its own suite from the spec | the shipped checks are a 3% sample; the graded suite covers every sentence | the Tester made 4,516 tool calls, about as many as the Builder |
-| Free open-weight models behind a governor | $0 spend | about 40 requests per minute across all seats, so seats queue; 2,786 calls waited in the governor's queue |
+| Free open-weight models behind a governor | $0 spend | the free tier allows about 40 requests per minute across all seats; 2,786 calls waited for a retry after a rate-limit or overload answer |
 | Build check in a clean clone, no network | a service that only runs from the working tree, or needs the internet, fails when judged | 161 build checks in the run, each a full container build |
 | No human input after the dispatch | the run must be a dark-factory run | when the model service died, nothing in the room could restart it (section 8) |
 
@@ -112,8 +113,9 @@ Five layers, each with an example from the submitted run (room `8c19e602-...`, r
 
 1. **Build check service** (`factory-check`). 161 checks ran in the submitted run, 159 passed (`checks/` answers of
    the check service). The first two, at 23:41:21Z and 23:41:51Z on revision `30ee5b5`, failed with
-   `Error loading ASGI app. Could not import module "app.main"`: the Analyst had committed a module before the Builder's
-   service skeleton existed. The Builder's skeleton `bead42f` landed at 23:42:16Z and the check passed at 23:42:20Z.
+   `Error loading ASGI app. Could not import module "app.main"`: the Analyst's first commit had picked up a
+   `Dockerfile` and two `app/` modules from the shared tree, but no `app/main.py`. The Builder's skeleton `bead42f`, with
+   `app/main.py`, landed at 23:42:16Z and the check passed at 23:42:20Z.
 2. **The Tester's own suite**, written from the quoted requirements. Example: at 01:33:25Z on 2026-12-19 the Tester
    failed Builder revision `9deeac8` (`1 failed, 43 passed`, R1.35: scanned packages must come back sorted by name;
    it also found R1.77, an unreleased version accepted with 200 instead of `409`). The Builder committed `fae2024` at
@@ -126,10 +128,10 @@ Five layers, each with an example from the submitted run (room `8c19e602-...`, r
    `stage-1/policy/`, and the shipped service (`stage-1/Dockerfile` copies only `app/`) has its own planner in
    `app/main.py`, so this catch improved the Analyst's measurement baseline, not the service.
 4. **Foreman review of the diff**. At 01:58:40Z the Foreman reviewed the Tester-passed revision `fae2024` against the
-   requirements and reopened the work as item S1-B2 with a list of defects (`factory/CATCHES.md` C3: a token request
-   with no selector answered 200 instead of `422`, the wrong check order for permission before path, unsorted
-   packages, pagination edge, summary arithmetic, idempotency reuse). The Builder's next commits (`1f26b31` 02:13Z,
-   `1310bea`, `1be0336`, `9b300e8`, `65ca30b`, `9a1b0a6` 06:12Z) each cite the requirement they fix.
+   requirements and reopened the work as item S1-B2 with nine defects (`factory/CATCHES.md` C3), among them a token
+   request with no selector answered 200 instead of `422`, a path checked before permission, unsorted packages, a
+   pagination edge, summary arithmetic and idempotency key reuse. The Builder's next eight commits (`1f26b31` at
+   02:13Z to `9a1b0a6` at 06:12Z) each name the requirement they fix (R1.41, R1.57, R1.108, R1.115).
 5. **The governor's checks** (section 7) caught process failures rather than wrong code: 5 messages that named a
    commit id that does not exist, 1,120 handoffs sent while the seat's edits were still uncommitted, 725 loops on the
    same command, 35 commands that would have discarded another seat's uncommitted work, 30 `pkill`/`killall` calls,
@@ -143,19 +145,22 @@ What the factory did not catch is in section 11.
 OpenCode talks to the governor on `127.0.0.1:8895` inside the sandbox; the governor talks to the NVIDIA API. Settings
 in the submitted run: 8,192 output tokens per call, 240 s upstream timeout, 5-minute timeout on every shell command.
 
-- **Context**: when a request is over 60,000 estimated tokens, the oldest turns after the system prompt are dropped
-  until it fits, and a single tool result over 12,000 characters is clipped to its head and tail. In the submitted run
-  10,650 of 11,393 requests were trimmed this way, which is the main reason seats re-read files.
-- **Rate and failure**: one queue per model under the free tier's request limit. On a 429 it waits and retries. A model
-  that is out of quota or keeps failing is marked busy, and its calls go to the next model in the chain:
+- **Context**: when a request's estimated input is over 60,000 tokens, the governor first replaces old tool outputs
+  with a stub (the call stays listed, so the seat knows what it ran and can run it again), then drops the oldest whole
+  turns after the system prompt, and clips any single tool result over 12,000 characters to its head and tail. A file
+  read that a later edit made out of date is also replaced by a stub. In the submitted run 10,650 of 11,393 requests
+  were trimmed.
+- **Rate and failure**: on a 429, 500 or 503 answer it waits (the provider's retry-after, at most 90 s) and retries, so
+  seats queue instead of failing. A model that is out of daily quota, or keeps answering 503, is set aside (the window
+  doubles from 10 minutes up to an hour), and its calls go to the next model in the chain:
   `minimax-m3.1-flash -> nemotron-3.5-super-vl-120b-a12b -> nemotron-3-ultra-550b-a55b -> minimax-m3.1-flash`
   (and `step-5-preview -> minimax-m3.1-flash`).
 - **Turn shape**: after 60 model steps a seat is told to finish (commit, one handoff, end); a turn ends at 200 steps. A
-  builder turn that has changed no file by step 25 is told to make its change or end. A turn that tries to end
+  Builder or Analyst turn that has changed no file by step 25 is told to make its change or end. A turn that tries to end
   without a handoff is asked to post one. A "no reply" call ends the turn.
 - **Room hygiene**: Band posts a seat's plain text into the room, so the governor blanks narration beside tool calls and
   the final text after a handoff. It refuses an identical room message from the same seat and the room's task board
-  (`factory/BOARD.md` is the board), repairs a send command whose message text was quoted inline, and removes a few
+  (`factory/BOARD.md` is the board), repairs a send command that put its `--body-file` flag inside the quoted message text, quotes the heredoc a room message is written with so its code spans survive the shell, and removes a few
   sections of Band's runtime guidance that a factory seat does not use (people-facing plan, diagram and question
   flows, generic room etiquette).
 - **Safety of the shared tree**: refuses commands that discard uncommitted changes, `pkill` and `killall`, and every
@@ -315,19 +320,20 @@ infrastructure fault and a failing build check goes to the folder's author with 
 **R3** (submitted): the band worked 31 hours on stage 1 without a stage verdict. What went wrong:
 - **Infrastructure**: the model governor died at 06:14:49Z (section 8) and nothing restarted it. Changed after the run:
   a watchdog unit for the governor. Not changed in the submitted run.
-- **Slow convergence on the service**: 20 Tester messages carried a FAIL verdict. Many were on the order in which a request's checks
-  apply (token, permission, path, body, idempotency, staleness), which the Builder fixed one endpoint at a time.
+- **Slow convergence on the service**: 20 Tester messages carried a FAIL verdict. Several were about the order in
+  which a request's checks apply (token, permission, path, body, idempotency, staleness: R1.41), which the Builder
+  fixed one endpoint at a time.
 - **Three commits lost from `main`**. At 04:27:19Z a seat checked out revision `6d08648` in the shared working tree
   (detached HEAD) to test it. The Tester then committed a regression test and a catch record (`7c945a3`, `2f390dd`)
   and the Analyst committed the R1.6 fix for its planner (`4b8e8bd`, 05:07:42Z) on that detached HEAD. At 05:20:37Z a
-  seat checked out `main` again, which left the three commits on no branch. The Foreman then closed the item on an
-  older revision. Our hooks guard branches, so they did not see this. We pushed the three commits unchanged as the
+  seat checked out `main` again, which left the three commits on no branch. At 05:45 the Foreman closed the Analyst's
+  item citing the Tester's earlier PASS on `562e8bc`, although the Tester had failed it on R1.6 at 05:06. Our hooks guard branches, so they did not see this. We pushed the three commits unchanged as the
   branch `r3-orphaned-detached-head` so the history the seats made is complete; `main` does not contain them. Fix for
   the next run: refuse commits on a detached HEAD in the pre-commit hook, and test old revisions only in a separate
   worktree (the governor's refusal note already suggests `git worktree add`; nothing enforced it).
-- **Ownership leaks in the shared tree**: the Builder's commits touched test folders 6 times and the Tester committed
-  another seat's uncommitted product edit once (`874eb56`), and one Tester commit changed a data fixture
-  (`57de933`). The pre-commit hook enforces ownership only when it can identify the seat from the process tree. Fix:
+- **Ownership leaks in the shared tree**: 6 Builder commits touched test folders (`qa/`, `tester/`, `tests/`) and 4
+  touched the Analyst's `policy/` or `measurements/`; the Analyst's first commit picked up service files; the Tester committed another seat's
+  uncommitted product edit once (`874eb56`) and a data fixture once (`57de933`). The pre-commit hook enforces ownership only when it can identify the seat from the process tree. Fix:
   per-seat worktrees for writing, one shared tree for reading.
 - **The Analyst's planner is not in the service**: `stage-1/Dockerfile` copies only `app/`, so `stage-1/policy/` and
   `stage-1/measurements/` are measurement tools, not shipped behaviour.
