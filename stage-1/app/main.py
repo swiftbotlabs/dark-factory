@@ -274,19 +274,15 @@ async def create_token(request: Request):
     if token in storage.tokens:
         raise HTTPException(status_code=409, detail={"code": "token_taken", "message": "token already taken"})
     
-    # Determine role
-    if role:
-        if not isinstance(role, str) or role not in [r.value for r in Role]:
+    # Determine role - only 'role' field with "feed" or "scanner" values, or 'team_id' field
+    if role is not None:
+        if not isinstance(role, str) or role not in ["feed", "scanner"]:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
         role_enum = Role(role)
-    elif feed is True:
-        role_enum = Role.FEED
-    elif scanner is True:
-        role_enum = Role.SCANNER
     elif team_id is not None:
         role_enum = Role.TEAM
     else:
-        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid role"})
+        raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "exactly one of role (feed or scanner) or team_id required"})
     
     # Replace token
     if team_id:
