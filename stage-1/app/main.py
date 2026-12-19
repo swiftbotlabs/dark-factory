@@ -74,13 +74,12 @@ async def validate_request(
     request: Request,
     required_role: Optional[List[Role]] = None,
     path_ids: Optional[Dict[str, str]] = None,
-    check_existence: Optional[Dict[str, callable]] = None,
 ):
     """
     Validates request in order (steps 1-3):
     1. Token
     2. Permission (role)
-    3. Path IDs (format and existence)
+    3. Path IDs (format only - existence is checked after idempotency/stale_time per R1.41)
     Returns (caller_id, token_record) for later steps
     """
     # 1. Token (except health and _test endpoints)
@@ -105,19 +104,12 @@ async def validate_request(
         token_record = None
         caller_id = "test"
 
-    # 3. Path IDs (format validation and existence)
+    # 3. Path IDs (format validation only - existence checked in step 7 "state the request needs")
     if path_ids:
         for param_name, param_value in path_ids.items():
-            # Validate format
             valid, err = validate_id(param_value, param_name)
             if not valid:
                 raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
-            
-            # Check existence if checker provided
-            if check_existence and param_name in check_existence:
-                checker = check_existence[param_name]
-                if not checker(param_value):
-                    raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"{param_name} not found"})
 
     return caller_id, token_record
 
@@ -541,8 +533,7 @@ async def report_scan(deployment_id: str, request: Request):
     result = await validate_request(
         request, 
         required_role=[Role.SCANNER], 
-        path_ids={"deployment_id": deployment_id},
-        check_existence={"deployment_id": storage.get_deployment}
+        path_ids={"deployment_id": deployment_id}
     )
     caller_id, token_record = result
     
