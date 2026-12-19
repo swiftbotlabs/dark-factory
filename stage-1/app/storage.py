@@ -37,6 +37,7 @@ class Storage:
                 self._init_empty()
 
     def _init_empty(self):
+        Path(STATE_DIR).mkdir(parents=True, exist_ok=True)
         self.teams: Dict[str, Team] = {}
         self.deployments: Dict[str, Deployment] = {}
         self.releases: Dict[str, Dict[str, Release]] = {}  # package -> version -> Release
@@ -132,17 +133,34 @@ class Storage:
             return True
 
     # --- Idempotency ---
-    def check_idempotency(self, caller_id: str, key: str) -> Optional[Dict[str, Any]]:
+    def check_idempotency(self, caller_id: str, key: str, method: str = None, path: str = None, body: dict = None) -> Optional[Dict[str, Any]]:
         with self._lock:
             if caller_id not in self.idempotency_keys:
                 return None
-            return self.idempotency_keys[caller_id].get(key)
+            entry = self.idempotency_keys[caller_id].get(key)
+            if entry is None:
+                return None
+            # R1.115: idempotency key reuse across different bodies or paths returns 409
+            # Check if the stored entry has method/path/body info and compare
+            if method is not None and entry.get("method") != method:
+                return "reuse"
+            if path is not None and entry.get("path") != path:
+                return "reuse"
+            if body is not None and entry.get("body_request") != body:
+                return "reuse"
+            return entry
 
-    def record_idempotency(self, caller_id: str, key: str, response: Dict[str, Any], status_code: int = 200):
+    def record_idempotency(self, caller_id: str, key: str, response: Dict[str, Any], status_code: int = 200, method: str = None, path: str = None, body: dict = None):
         with self._lock:
             if caller_id not in self.idempotency_keys:
                 self.idempotency_keys[caller_id] = {}
-            self.idempotency_keys[caller_id][key] = {"body": response, "status_code": status_code}
+            self.idempotency_keys[caller_id][key] = {
+                "body": response, 
+                "status_code": status_code,
+                "method": method,
+                "path": path,
+                "body_request": body
+            }
             self._save()
 
     # --- Teams ---

@@ -138,8 +138,13 @@ async def validate_idempotency_and_stale(request: Request, caller_id: str, body_
         if not valid:
             raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": err})
         
+        # Get request body for idempotency comparison
+        body_dict = await request.json()
+        
         # Check for repeat (before stale_time per R1.116)
-        cached = storage.check_idempotency(caller_id, idempotency_key)
+        cached = storage.check_idempotency(caller_id, idempotency_key, request.method, request.url.path, body_dict)
+        if cached == "reuse":
+            raise HTTPException(status_code=409, detail={"code": "idempotency_key_reuse", "message": "idempotency key reused with different request"})
         if cached is not None:
             # Return cached response with original status code
             return JSONResponse(status_code=cached["status_code"], content=cached["body"])
@@ -147,6 +152,7 @@ async def validate_idempotency_and_stale(request: Request, caller_id: str, body_
         # Store key for later recording (we'll record after successful processing)
         request.state.idempotency_key = idempotency_key
         request.state.caller_id = caller_id
+        request.state.idempotency_body = body_dict
 
     # 6. Stale time check - only for state-changing requests
     highest_day = storage.get_highest_day()
@@ -372,8 +378,10 @@ async def create_release(request: Request):
     
     # Check for repeat
     print("DEBUG: checking cached idempotency")
-    cached = storage.check_idempotency(caller_id, idempotency_key)
+    cached = storage.check_idempotency(caller_id, idempotency_key, request.method, request.url.path, body_dict)
     print(f"DEBUG: cached = {cached}")
+    if cached == "reuse":
+        raise HTTPException(status_code=409, detail={"code": "idempotency_key_reuse", "message": "idempotency key reused with different request"})
     if cached is not None:
         return JSONResponse(status_code=cached["status_code"], content=cached["body"])
     
