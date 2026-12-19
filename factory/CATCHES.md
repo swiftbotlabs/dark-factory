@@ -68,6 +68,16 @@
 - **Required fix:** implement one shared request-validation pipeline whose order is token, permission, path ids, body, repeated key, stale_time, then endpoint state; make every endpoint use it. Reject an unknown path id before body parsing, and enforce role/team visibility before exposing state. Also add the global `GET /exposures` page, the `{"deployment": {...}}` read envelope, the working scan/change handlers, and the idempotent replay/refusal/import behaviour.
 - **Fixed by:** pending Builder revision (still open at `2b9354bf0166e9abb3f55a70e5db531a6ffe9321`)
 
+## C10 — S1-A1 R1.6: policy compares upgrades against stale exposure version instead of running version
+
+- **Item:** S1-A1
+- **Found by:** Tester independent requirement-derived test at committed revision `7c945a3a9ede51fc73ba5cc996f21e4575039cd1` (child of `6d086487f5ef3002c50d16a20d9ee7cdd311cd9a`); product defect at `stage-1/policy/upgrade_policy.py:237`
+- **Requirement:** R1.6 — "A plan upgrades ... only to a released version newer than the one it runs."
+- **Defect:** `UpgradePolicy.select_upgrades` compares candidate releases against `Exposure.current_version` (`stage-1/policy/upgrade_policy.py:237`), which may be stale, instead of the version the deployment actually runs (`deploy.scanned_versions[exp.package]`, already used correctly at lines 186-200 for the open check). Result: it selects version `1.5.0` when the deployment runs `2.0.0` (`1.5.0` is newer than stale `1.0.0` but not newer than running `2.0.0`).
+- **Expected:** the candidate must be newer than the version the deployment actually runs; only version `3.5.0` (newer than running `2.0.0` and outside every advisory range) should be selected.
+- **Fix owner:** Analyst
+- **Required fix:** at `stage-1/policy/upgrade_policy.py:237`, set `current_ver = deploy.scanned_versions[exp.package]` (guarded as at lines 186-188) so upgrades are relative to the running version, not the stale exposure version.
+
 ## C9 — S1-A1 policy and quarter harness violate the version, loss, and fix-by rules
 
 - **Item:** S1-A1
