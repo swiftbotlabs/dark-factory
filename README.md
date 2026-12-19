@@ -33,6 +33,22 @@ has calls and tokens per model and per seat.
 | Delivery time (first to last seat message in the room) | 35 h 31 min including post-outage retry events; 30 h 28 min of seat text messages |
 | Spend | $0 |
 
+## The 06:15Z outage, and the fix
+
+At 06:14:49Z on 2026-12-19, 31 hours in, the NIM request governor that every seat calls through died — most likely an
+out-of-memory kill during a memory crunch on the shared host. Nothing was watching it, so each seat's next model call
+failed with `ECONNREFUSED`, the OpenCode sessions ended, and the run stopped. No human had touched the room since the
+dispatch 31 hours earlier.
+
+"Nothing restarts it" is the real weakness, and we have closed the half an operator may close without steering the band.
+[`ops/governor_watch.sh`](ops/governor_watch.sh) now checks the governor every 60 s and restarts it within seconds when
+it is down; [`logs/governor-watch.txt`](logs/governor-watch.txt) shows it catching and clearing a drop at 12:17Z
+(down → back up in five seconds). The other half — re-waking a seat whose OpenCode session has already ended — is by
+design **beyond an operator's reach**: BAND's person-check refuses a session re-kick that does not originate inside the
+room, which is exactly how it stops a human from steering a run. A fully dark factory would carry that supervisor as a
+fifth seat that re-kicks the others; ours did not, so an infra outage with no live supervisor ends the run, and the
+honest result is a partial one. We left the run where it stopped rather than hand-restart the seats and taint it.
+
 ## How to read this repository
 
 | Path | What it is |
@@ -43,26 +59,32 @@ has calls and tokens per model and per seat.
 | `usage.json` | output of `python -m harness usage`: no Claude Code or Codex sessions, because every seat ran OpenCode; tokens are in FACTORY.md |
 | `stage-1/` | the service as the band left it: `Dockerfile`, `RUN.md`, source, the band's own tests and measurements |
 | `factory/` | the band's shared records: `SPEC.md` (122 quoted requirements), `BOARD.md`, `DECISIONS.md`, `COVERAGE.md`, `CATCHES.md` |
+| `ops/`, `logs/` | **added after the run ended**: `governor_watch.sh`, the watchdog that now keeps the NIM governor up, and its state log |
 | branch `r3-orphaned-detached-head` | three band commits that ended up on no branch during the run (FACTORY.md section 11) |
 
 Everything under `stage-1/`, `factory/`, `data/` and `PLAN.md` was written and committed by the seats; the history is
 pushed as they made it (`git log --format='%an %aI %s'`). We added only this README, `FACTORY.md`, `mandates/`,
-`room.json` and `usage.json`, in commits on top.
+`room.json`, `usage.json`, and — after the run had ended — `ops/governor_watch.sh` and `logs/governor-watch.txt` (the
+post-outage watchdog and its log), in commits on top. No seat code or seat commit was changed.
 
 ## Run stage 1
 
+`docker` or `podman` — the commands are interchangeable (the stage builds the same OCI image either way):
+
 ```sh
 cd stage-1
-docker build -t exposure-stage1 .
-docker run -d -p 8080:8080 -e PORT=8080 --name exposure-stage1 exposure-stage1
-curl http://localhost:8080/health
+podman build -t exposure-stage1 .      # or: docker build -t exposure-stage1 .
+podman run -d -p 8080:8080 -e PORT=8080 --name exposure-stage1 exposure-stage1
+curl http://localhost:8080/health      # -> {"status":"ok"}
 ```
 
 ## Checks we ran on this repository
 
 - `python -m harness check . --track exposure` (in the organiser's runner image, no network): `ok — gates 1, 2 and the mandate part of gate 4 pass.`
-- Stage 1, isolated (clean clone, network with no route out, 2 vCPU, 3 GiB): suite 1 `7 of 8` passed (88%), suite 2
-  probe failed as expected, `claimed stage: 1 on the shipped checks`. The failing shipped check is
-  `test_a_small_quarter_adds_up`.
+- Stage 1, the **official harness** (`python -m harness run --track exposure --stage 1 --mode isolated` on a fresh clone
+  of committed HEAD `8c1b0a4`, Podman as the OCI runtime via a `docker`→`podman` shim): the harness's own `report.json`
+  gives `share` 0.875 (7 of 8), `claimed stage: 1 on the shipped checks`, `overshoot` null. The one failure is
+  `test_a_small_quarter_adds_up` (a day-5 exposure's open day differs from the simulator's). Report, logs, shim and the
+  full code-cited method are in [`gate3/`](gate3/GATE3-OFFICIAL.md).
 - `RUN.md` by hand: `/health` answered `{"status":"ok"}`.
 - Secret scan of every file and every commit, `room.json` included: clean.

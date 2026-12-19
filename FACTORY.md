@@ -289,13 +289,20 @@ seat's handle as author name).
 
 - `python -m harness check . --track exposure` (the organiser's harness, run in its own container image with no
   network): see the README for the output line.
-- Gate 3: the organiser's runner image and our reproduction of the harness's isolated mode (rootless Podman, a network
-  with no route out, 2 vCPU, 3 GiB; we have no Docker daemon) built `stage-1/` from a fresh clone and ran the shipped
-  checks: suite 1 `7 of 8` passed (88% weighted), suite 2 (overshoot probe) failed as expected, `claimed stage: 1 on
-  the shipped checks`. The failing shipped check is `test_a_small_quarter_adds_up`: on day 5 of a small simulated
-  quarter the service reports an exposure as opened on day 4 (fix-by day 34) where the simulator has it open since day
-  2 (fix-by day 32), so a later scan moved the day the exposure opened. A quarter that fails this audit scores
-  0, so we expect a low Exposure score for stage 1.
+- Gate 3 — the **official harness** (`python -m harness run --track exposure --stage 1 --mode isolated`) on a fresh
+  clone of committed HEAD `8c1b0a4`, run with Podman as the OCI runtime through a one-line `docker`→`podman` shim (this
+  VM has no Docker daemon). The harness built `stage-1/` from its Dockerfile, placed the service on an `--internal`
+  no-route-out network under `--cpus 2 --memory 3g`, and ran the organiser's pristine shipped checks
+  (`suite_digest 1cf6c801…`) from inside that network. It produced the harness's own `schema_version: 2` report:
+  `share` **0.875** (7 of 8), `claimed_stage` **1** ("claimed stage: 1 on the shipped checks"), `overshoot` null. The
+  single failure is `test_a_small_quarter_adds_up`: on day 5 the service reports an exposure opened day 4 (fix-by day
+  34) where the simulator has it open since day 2 (fix-by day 32) — a later scan moved the day the exposure opened. A
+  quarter that fails this audit scores 0, so we expect a low Exposure score for stage 1. The report, logs, the shim and
+  the full code-cited method are in `gate3/` ([gate3/GATE3-OFFICIAL.md](gate3/GATE3-OFFICIAL.md)). Honest caveats, stated
+  there: one standard DNS helper (`aardvark-dns`) was installed so rootless Podman resolves the service by container
+  name, which Docker provides natively; the image *build* reaches PyPI (the harness permits this) while the graded *run*
+  is isolated (positive control: `--internal` → network unreachable); and one graded-suite SIGKILL-restart feature would
+  need `podman kill`+`start` under Podman, though the stage-1 shipped sample never triggers it.
 - `stage-1/RUN.md` followed by hand (build, run, `curl /health`): `{"status":"ok"}` within 1 s.
 - A secret scan of every file and every blob in the history, `room.json` included, by value against every credential
   we hold and by shape: clean. The only e-mail addresses are the seats' `@band.local` commit identities and two

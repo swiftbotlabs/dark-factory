@@ -1,0 +1,4 @@
+2026-12-19T12:16:02Z governor 8895 up
+2026-12-19T12:17:02Z governor 8895 DOWN -> restarting proxy.sh
+2026-12-19T12:17:07Z governor 8895 back UP
+2026-12-19T12:18:07Z governor 8895 up

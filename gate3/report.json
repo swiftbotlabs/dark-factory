@@ -1,0 +1,72 @@
+{
+  "revision": "8c1b0a4589344c65323438396e4e7e5a3da69a6a",
+  "track": "exposure",
+  "stages": {
+    "1": "fail"
+  },
+  "highest_contiguous": 0,
+  "started_at": "2026-12-19T17:58:42.538116+00:00",
+  "finished_at": "2026-12-19T17:58:52.743328+00:00",
+  "schema_version": 2,
+  "run_id": "546cc8308a2447adaacd99cd30e2f500",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "1cf6c8014529136faaf13d7338ca00ae81ae16df5b0d64e971c86230c047e119",
+  "suite_digests": {
+    "1": "1cf6c8014529136faaf13d7338ca00ae81ae16df5b0d64e971c86230c047e119"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 7,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 7,
+          "total": 8
+        }
+      }
+    }
+  },
+  "implementation_stage": "1",
+  "overshoot": null,
+  "claimed_stage": "1",
+  "share": 0.875,
+  "upgrade_sources": {
+    "2": {
+      "folder": "/data/project/dark-factory/pkgwork/gate3-clone/stage-1",
+      "revision": "8c1b0a4589344c65323438396e4e7e5a3da69a6a"
+    }
+  },
+  "probe": {
+    "suite": "2",
+    "status": "fail",
+    "checks": {
+      "collected": 12,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 0,
+          "total": 12
+        }
+      }
+    }
+  }
+}
