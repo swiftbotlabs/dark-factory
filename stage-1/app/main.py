@@ -216,7 +216,13 @@ async def export():
 async def import_state(request: Request):
     body = await request.json()
     try:
+        # Validate this is a document we produced by checking required structure
+        required_keys = {"teams", "deployments", "releases", "advisories", "scans", "changes", "plans", "exposures", "tokens", "token_to_caller", "idempotency_keys", "highest_day"}
+        if not isinstance(body, dict) or not required_keys.issubset(body.keys()):
+            raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid import document"})
         storage.import_state(body)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=422, detail={"code": "validation_failed", "message": "invalid import document"})
     return JSONResponse(status_code=204, content=None)
@@ -857,7 +863,7 @@ async def get_summary(request: Request):
     caller_id, token_record = result
     
     summary = storage.compute_summary()
-    return {"summary": summary.model_dump()}
+    return summary.model_dump()
 
 
 @app.post("/plans")
