@@ -398,6 +398,8 @@ def test_advisory_lifecycle_and_exploit_flag(reset):
 def test_scan_replaces_packages_and_get_orders_them(seeded):
     seeded.post("/releases", token="feed-token", key="rel-aaa",
                 json={"package": "aaa", "version": "1.0.0", "day": 2})
+    seeded.post("/releases", token="feed-token", key="rel-libz",
+                json={"package": "libz", "version": "1.0.0", "day": 2})
     response = seeded.post("/deployments/d1/scans", token="scanner-token", key="sc-1",
                            json={"day": 4, "packages": [
                                {"package": "libz", "version": "1.0.0"},
