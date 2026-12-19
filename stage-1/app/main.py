@@ -624,7 +624,7 @@ async def report_scan(deployment_id: str, request: Request):
     scan = Scan(packages=packages_dict, day=body_day)
     storage.add_scan(deployment_id, scan)
     
-    # Return deployment with updated packages and last_scan_day
+    # Return deployment with updated packages and last_scan_day (sorted by package name)
     updated_dep = storage.get_deployment(deployment_id)
     scan_record = storage.get_scan(deployment_id)
     response_content = {
@@ -633,7 +633,7 @@ async def report_scan(deployment_id: str, request: Request):
             "team_id": updated_dep.team_id,
             "criticality": updated_dep.criticality,
             "windows": updated_dep.windows,
-            "packages": [{"package": k, "version": v} for k, v in scan_record.packages.items()],
+            "packages": [{"package": k, "version": v} for k, v in sorted(scan_record.packages.items())],
             "last_scan_day": scan_record.day
         }
     }

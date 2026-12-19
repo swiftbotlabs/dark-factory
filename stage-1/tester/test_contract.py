@@ -195,11 +195,12 @@ def test_stale_time_precedes_state_check(reset):
 
     # known state, stale day -> 409 stale_time and nothing changes
     response = reset.post("/releases", token="feed-token", key="stale-state-3",
-                          json={"package": "libz", "version": "1.9.0", "day": 0})
+                          json={"package": "libz", "version": "1.0.0", "day": 0})
     assert response.status_code == 409
     assert envelope(response) == "stale_time"
+    # day 5 is not stale, so the state check runs: libz 1.0.0 is already released
     response = reset.post("/releases", token="feed-token", key="stale-state-4",
-                          json={"package": "libz", "version": "1.9.0", "day": 5})
+                          json={"package": "libz", "version": "1.0.0", "day": 5})
     assert response.status_code == 409
     assert envelope(response) == "already_released"
 
@@ -395,6 +396,8 @@ def test_advisory_lifecycle_and_exploit_flag(reset):
 
 
 def test_scan_replaces_packages_and_get_orders_them(seeded):
+    seeded.post("/releases", token="feed-token", key="rel-aaa",
+                json={"package": "aaa", "version": "1.0.0", "day": 2})
     response = seeded.post("/deployments/d1/scans", token="scanner-token", key="sc-1",
                            json={"day": 4, "packages": [
                                {"package": "libz", "version": "1.0.0"},
