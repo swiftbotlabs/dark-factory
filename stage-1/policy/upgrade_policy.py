@@ -234,7 +234,10 @@ class UpgradePolicy:
                 continue
 
             # Find the oldest released version newer than current that lies outside every range
-            current_ver = exp.current_version
+            deploy = deployments_by_id.get(exp.deployment_id)
+            if deploy is None:
+                continue
+            current_ver = deploy.scanned_versions[exp.package]
             advisory = exp.advisory
             pkg_releases = releases_by_package.get(advisory.package, [])
             newer_releases = [r for r in pkg_releases if r.version > current_ver]
