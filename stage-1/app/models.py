@@ -142,9 +142,11 @@ class Exposure(BaseModel):
     deployment_id: str
     advisory_id: str
     package: str
-    fix_by: int
+    version: str = ""
     opened_day: int
+    fix_by: int
     exploited: bool = False
+    overdue: bool = False
 
 
 class Summary(BaseModel):
@@ -223,14 +225,16 @@ def version_in_range(version: str, introduced: Optional[str], fixed: Optional[st
     return True
 
 
-def compute_fix_by(scan_day: int, windows: List[int]) -> int:
-    """Compute the fix_by day: the next window day at or after scan_day."""
-    for w in sorted(windows):
-        # Find the next occurrence of this window day at or after scan_day
-        days_ahead = (w - scan_day) % 7
-        candidate = scan_day + days_ahead
-        return candidate
-    return scan_day  # fallback (should not happen as windows is non-empty)
+def compute_fix_by(severity: int, opened_day: int) -> int:
+    """Compute the fix_by day based on severity per R1.91."""
+    if severity >= 90:
+        return opened_day + 7
+    elif severity >= 70:
+        return opened_day + 30
+    elif severity >= 40:
+        return opened_day + 90
+    else:
+        return opened_day + 180
 
 
 def validate_id(id_str: str, field_name: str) -> tuple[bool, Optional[str]]:

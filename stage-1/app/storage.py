@@ -341,14 +341,18 @@ class Storage:
                             # Actually, from the policy: the plan runs on a specific day, and upgrades are applied that day.
                             # The exposure opens on the scan day. The fix_by is... the day by which a fix must be applied.
                             # I'll set fix_by to the scan day for now, but this might need adjustment.
-                            fix_by = compute_fix_by(scan.day, deployment.windows)
+                            # Exposure opens on the later of scan day and advisory publication day
+                            opened_day = max(scan.day, adv.published_day)
+                            fix_by = compute_fix_by(adv.severity, opened_day)
                             self.exposures[key] = Exposure(
                                 deployment_id=deployment_id,
                                 advisory_id=adv.advisory_id,
                                 package=package,
+                                version=version,
                                 fix_by=fix_by,
-                                opened_day=scan.day,
-                                exploited=adv.exploited
+                                opened_day=opened_day,
+                                exploited=adv.exploited,
+                                overdue=False
                             )
                         else:
                             # Update exploited status
