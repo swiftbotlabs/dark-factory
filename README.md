@@ -1,4 +1,4 @@
-# Swift Bot Labs: a four-seat dark factory (Exposure track)
+# Swift Bot Labs: a four-seat dark factory — building the BAND harness's `exposure` track
 
 **Team:** Swift Bot Labs. **Track:** Exposure. **Run submitted:** R3, one room, one dispatch.
 **Stage reached:** `stage-1/` builds, serves and claims stage 1 on the shipped checks (7 of 8), but the band never
